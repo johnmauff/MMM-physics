@@ -47,7 +47,7 @@ contains
  real(kind=kind_phys),intent(in):: t,t0c,tice
  real(kind=kind_phys):: esat_blend,xc,esl,esi,chi
 
- xc = max(-80.,t-t0c)
+ xc = max(-80._kind_phys,t-t0c)
 
 !For 253 < t < 273.16 K, the vapor pressures are "blended" as a function of temperature, using the approach of 
 !Chaboureau and Bechtold (2002), JAS, p. 2363.  The resulting values are returned from the function.
@@ -83,7 +83,7 @@ contains
     wrt = waterice
  endif
 
- xc=max(-80.,t-t0c)
+ xc=max(-80._kind_phys,t-t0c)
 
  if((t .ge. t0c) .or. (wrt .eq. 'w')) then
     esl  = j0+xc*(j1+xc*(j2+xc*(j3+xc*(j4+xc*(j5+xc*(j6+xc*(j7+xc*j8))))))) 

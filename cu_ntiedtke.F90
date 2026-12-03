@@ -267,7 +267,7 @@
           tt=ztp1(j,k)
           zew  = foeewm(tt)
           zqs  = zew/pap(j,k)
-          zqs  = min(0.5,zqs)
+          zqs  = min(0.5_kind_phys,zqs)
           zcor = 1./(1.-vtmpc1*zqs)
           zqsat(j,k)=zqs*zcor
           pqte(j,k)=pqvf(j,k)
@@ -313,7 +313,7 @@
       end do
 
       do j=1,lq
-        zprecc(j)=amax1(0.0,(prsfc(j)+pssfc(j))*ztmst)
+        zprecc(j)=max(0.0_kind_phys,(prsfc(j)+pssfc(j))*ztmst)
       end do
 
       if (lmfdudv) then
@@ -631,11 +631,11 @@
         zmfub1(jl)=zmfub(jl)
 
         ztauc(jl)  = (zgeoh(jl,ikt)-zgeoh(jl,ikb)) / &
-                   ((2.+ min(15.0,wup(jl)))*g)
+                   ((2.+ min(15.0_kind_phys,wup(jl)))*g)
         if(lndj(jl) .eq. 0) then
           upbl(jl) = 2.+ upbl(jl)/(paph(jl,klev+1)-paph(jl,ikb))
           ztaubl(jl) = (zgeoh(jl,ikb)-zgeoh(jl,klev+1))/(g*upbl(jl))
-          ztaubl(jl) = min(300., ztaubl(jl))
+          ztaubl(jl) = min(300._kind_phys, ztaubl(jl))
         else
           ztaubl(jl) = ztauc(jl)
         end if
@@ -671,16 +671,16 @@
            ikb = kcbot(jl)
            ikt = kctop(jl)
            ztauc(jl) = max(ztmst,ztauc(jl))
-           ztauc(jl) = max(360.,ztauc(jl))
-           ztauc(jl) = min(10800.,ztauc(jl))
+           ztauc(jl) = max(360._kind_phys,ztauc(jl))
+           ztauc(jl) = min(10800._kind_phys,ztauc(jl))
            ztau = ztauc(jl) * scale_fac(jl)
            if(nonequil) then
-             zcape2(jl)= max(0.,zcape2(jl))
-             zcape(jl) = max(0.,min(zcape1(jl)-zcape2(jl),5000.))
+             zcape2(jl)= max(0._kind_phys,zcape2(jl))
+             zcape(jl) = max(0._kind_phys,min(zcape1(jl)-zcape2(jl),5000.))
            else
-             zcape(jl) = max(0.,min(zcape1(jl),5000.))
+             zcape(jl) = max(0._kind_phys,min(zcape1(jl),5000.))
            end if
-           zheat(jl) = max(1.e-4,zheat(jl))
+           zheat(jl) = max(1.e-4_kind_phys,zheat(jl))
            zmfub1(jl) = (zcape(jl)*zmfub(jl))/(zheat(jl)*ztau)
            zmfub1(jl) = max(zmfub1(jl),0.001)
            zmfmax=(paph(jl,ikb)-paph(jl,ikb-1))*zcons2
@@ -1049,7 +1049,7 @@
         do jk = 1 , klev
           do jl = 1, klon
             if ( ldcum(jl) .and. jk>=kctop(jl)-1 ) then
-              ztdis = rcpd*zsum12(jl)*zuv2(jl,jk)/max(1.e-15,zsum22(jl))
+              ztdis = rcpd*zsum12(jl)*zuv2(jl,jk)/max(1.e-15_kind_phys,zsum22(jl))
               ptte(jl,jk) = ptte(jl,jk) + ztdis
             end if
           end do
@@ -1433,10 +1433,10 @@
          if ( plu(jl,jk) > 0. .and. klab(jl,jk+1) == 1 ) then
               ik = jk + 1
               zqsu = foeewm(ptu(jl,ik))/paph(jl,ik)
-              zqsu = min(0.5,zqsu)
+              zqsu = min(0.5_kind_phys,zqsu)
               zcor = 1./(1.-vtmpc1*zqsu)
               zqsu = zqsu*zcor
-              zdq = min(0.,pqu(jl,ik)-zqsu)
+              zdq = min(0._kind_phys,pqu(jl,ik)-zqsu)
               zalfaw = foealfa(ptu(jl,ik))
               zfacw = c5les/((ptu(jl,ik)-c4les)**2)
               zfaci = c5ies/((ptu(jl,ik)-c4ies)**2)
@@ -1613,7 +1613,7 @@
         do jl=1,klon
            if(loflag(jl)) then
 ! define the fscale
-             fscale = min(1.,(pqsen(jl,jk)/pqsen(jl,levels))**3)
+             fscale = min(1._kind_phys,(pqsen(jl,jk)/pqsen(jl,levels))**3)
              eta(jl) = 1.75e-3*fscale
              dz(jl)  = (pgeoh(jl,jk)-pgeoh(jl,jk+1))*zrg
              coef(jl)= 0.5*eta(jl)*dz(jl)
@@ -1654,10 +1654,10 @@
           if ( plu(jl,jk) > 0. .and. klab(jl,jk+1) == 1 ) then
               ik = jk + 1
               zqsu = foeewm(ptu(jl,ik))/paph(jl,ik)
-              zqsu = min(0.5,zqsu)
+              zqsu = min(0.5_kind_phys,zqsu)
               zcor = 1./(1.-vtmpc1*zqsu)
               zqsu = zqsu*zcor
-              zdq = min(0.,pqu(jl,ik)-zqsu)
+              zdq = min(0._kind_phys,pqu(jl,ik)-zqsu)
               zalfaw = foealfa(ptu(jl,ik))
               zfacw = c5les/((ptu(jl,ik)-c4les)**2)
               zfaci = c5ies/((ptu(jl,ik)-c4ies)**2)
@@ -2019,9 +2019,9 @@
           jl = jlx(jll)
           zdmfde(jl) = min(zdmfde(jl),0.75*pmfu(jl,jk+1))
           if ( jk == kcbot(jl) ) then
-            zoentr(jl) = -1.75e-3*(min(1.,pqen(jl,jk)/pqsen(jl,jk)) - &
+            zoentr(jl) = -1.75e-3*(min(1._kind_phys,pqen(jl,jk)/pqsen(jl,jk)) - &
                          1.)*(pgeoh(jl,jk)-pgeoh(jl,jk+1))*zrg
-            zoentr(jl) = min(0.4,zoentr(jl))*pmfu(jl,jk+1)
+            zoentr(jl) = min(0.4_kind_phys,zoentr(jl))*pmfu(jl,jk+1)
           end if
           if ( jk < kcbot(jl) ) then
             zmfmax = (paph(jl,jk)-paph(jl,jk-1))*zcons2
@@ -2034,7 +2034,7 @@
               zdmfde(jl) = zdmfen(jl)
             end if
             zdmfde(jl) = zdmfde(jl) * &
-                         (1.6-min(1.,pqen(jl,jk)/pqsen(jl,jk)))
+                         (1.6-min(1._kind_phys,pqen(jl,jk)/pqsen(jl,jk)))
             zmftest = pmfu(jl,jk+1) + zdmfen(jl) - zdmfde(jl)
             zchange = max(zmftest-zmfmax,0.)
             zxe = max(zchange-zxs,0.)
@@ -2056,8 +2056,8 @@
           pqu(jl,jk) = zmfuqk*(1./max(cmfcmin,pmfu(jl,jk)))
           ptu(jl,jk) = (zmfusk * &
             (1./max(cmfcmin,pmfu(jl,jk)))-pgeoh(jl,jk))*rcpd
-          ptu(jl,jk) = max(100.,ptu(jl,jk))
-          ptu(jl,jk) = min(400.,ptu(jl,jk))
+          ptu(jl,jk) = max(100._kind_phys,ptu(jl,jk))
+          ptu(jl,jk) = min(400._kind_phys,ptu(jl,jk))
           zqold(jl) = pqu(jl,jk)
           zlrain(jl,jk) = zlrain(jl,jk+1)*(pmfu(jl,jk+1)-zdmfde(jl)) * &
                           (1./max(cmfcmin,pmfu(jl,jk)))
@@ -2125,17 +2125,17 @@
               zdkbuo = (pgeoh(jl,jk)-pgeoh(jl,jk+1))*zfacbuo*zbuoc
 ! mixing and "pressure" gradient term in upper troposphere
               if ( zdmfen(jl) > 0. ) then
-                zdken = min(1.,(1.+z_cwdrag)*zdmfen(jl) / &
+                zdken = min(1._kind_phys,(1.+z_cwdrag)*zdmfen(jl) / &
                         max(cmfcmin,pmfu(jl,jk+1)))
               else
-                zdken = min(1.,(1.+z_cwdrag)*zdmfde(jl) / &
+                zdken = min(1._kind_phys,(1.+z_cwdrag)*zdmfde(jl) / &
                         max(cmfcmin,pmfu(jl,jk+1)))
               end if
               kup(jl,jk) = (kup(jl,jk+1)*(1.-zdken)+zdkbuo) / &
                            (1.+zdken)
               if ( zbuo(jl,jk) < 0. ) then
-                zkedke = kup(jl,jk)/max(1.e-10,kup(jl,jk+1))
-                zkedke = max(0.,min(1.,zkedke))
+                zkedke = kup(jl,jk)/max(1.e-10_kind_phys,kup(jl,jk+1))
+                zkedke = max(0._kind_phys,min(1._kind_phys,zkedke))
                 zmfun = sqrt(zkedke)*pmfu(jl,jk+1)
                 zdmfde(jl) = max(zdmfde(jl),pmfu(jl,jk+1)-zmfun)
                 plude(jl,jk) = plu(jl,jk+1)*zdmfde(jl)
@@ -2143,10 +2143,10 @@
               end if
               if ( zbuo(jl,jk) > -0.2  ) then
                 ikb = kcbot(jl)
-                zoentr(jl) = 1.75e-3*(0.3-(min(1.,pqen(jl,jk-1) /    &
+                zoentr(jl) = 1.75e-3*(0.3-(min(1._kind_phys,pqen(jl,jk-1) /    &
                   pqsen(jl,jk-1))-1.))*(pgeoh(jl,jk-1)-pgeoh(jl,jk)) * &
-                  zrg*min(1.,pqsen(jl,jk)/pqsen(jl,ikb))**3
-                zoentr(jl) = min(0.4,zoentr(jl))*pmfu(jl,jk)
+                  zrg*min(1._kind_phys,pqsen(jl,jk)/pqsen(jl,ikb))**3
+                zoentr(jl) = min(0.4_kind_phys,zoentr(jl))*pmfu(jl,jk)
               else
                 zoentr(jl) = 0.
               end if
@@ -2190,7 +2190,7 @@
             end if
             ikb=kcbot(jl)
             if ( plu(jl,jk) > zdshrd )then
-              zwu = min(15.0,sqrt(2.*max(0.1,kup(jl,jk+1))))
+              zwu = min(15.0_kind_phys,sqrt(2.*max(0.1_kind_phys,kup(jl,jk+1))))
               zprcon = zprcdgw/(0.75*zwu)
 ! PARAMETERS FOR BERGERON-FINDEISEN PROCESS (T < -5C)
               zdt = min(rtber-rtice,max(rtber-ptu(jl,jk),0.))
@@ -2207,9 +2207,9 @@
               end if
               zint = exp(-zd)
               zlnew = zluold(jl)*zint + zc/zd*(1.-zint)
-              zlnew = max(0.,min(plu(jl,jk),zlnew))
+              zlnew = max(0._kind_phys,min(plu(jl,jk),zlnew))
               zlnew = min(z_cldmax,zlnew)
-              zprecip(jl) = max(0.,zluold(jl)+zc-zlnew)
+              zprecip(jl) = max(0._kind_phys,zluold(jl)+zc-zlnew)
               pdmfup(jl,jk) = zprecip(jl)*pmfu(jl,jk)
               zlrain(jl,jk) = zlrain(jl,jk) + zprecip(jl)
               plu(jl,jk) = zlnew
@@ -2225,11 +2225,11 @@
               zvv = zalfaw*zvw + (1.-zalfaw)*zvi
               zrold = zlrain(jl,jk) - zprecip(jl)
               zc = zprecip(jl)
-              zwu = min(15.0,sqrt(2.*max(0.1,kup(jl,jk))))
+              zwu = min(15.0_kind_phys,sqrt(2.*max(0.1_kind_phys,kup(jl,jk))))
               zd = zvv/zwu
               zint = exp(-zd)
               zrnew = zrold*zint + zc/zd*(1.-zint)
-              zrnew = max(0.,min(zlrain(jl,jk),zrnew))
+              zrnew = max(0._kind_phys,min(zlrain(jl,jk),zrnew))
               zlrain(jl,jk) = zrnew
             end if
           end if
@@ -2249,7 +2249,7 @@
        if ( kctop(jl) == -1 ) ldcum(jl) = .false.
         kcbot(jl) = max(kcbot(jl),kctop(jl))
         if ( ldcum(jl) ) then
-          wup(jl) = max(1.e-2,wup(jl)/max(1.,zdpmean(jl)))
+          wup(jl) = max(1.e-2_kind_phys,wup(jl)/max(1._kind_phys,zdpmean(jl)))
           wup(jl) = sqrt(2.*wup(jl))
         end if
       end do
@@ -2676,8 +2676,8 @@
             pqd(jl,jk)=zmfdqk*(1./min(-cmfcmin,pmfd(jl,jk)))
             ptd(jl,jk)=(zmfdsk*(1./min(-cmfcmin,pmfd(jl,jk)))-&
      &                  pgeoh(jl,jk))*rcpd
-            ptd(jl,jk)=min(400.,ptd(jl,jk))
-            ptd(jl,jk)=max(100.,ptd(jl,jk))
+            ptd(jl,jk)=min(400._kind_phys,ptd(jl,jk))
+            ptd(jl,jk)=max(100._kind_phys,ptd(jl,jk))
             zcond(jl)=pqd(jl,jk)
           endif
         enddo
@@ -3014,17 +3014,17 @@
           if(ldcum(jl).and.jk.ge.kcbot(jl)) then
             zrfl=pmflxr(jl,jk)+pmflxs(jl,jk)
             if(zrfl.gt.1.e-20) then
-              zdrfl1=zcpecons*max(0.,pqsen(jl,jk)-pqen(jl,jk))*zcucov* &
+              zdrfl1=zcpecons*max(0._kind_phys,pqsen(jl,jk)-pqen(jl,jk))*zcucov* &
      &         (sqrt(paph(jl,jk)/paph(jl,klev+1))/5.09e-3*             &
      &         zrfl/zcucov)**0.5777*                                   &
      &         (paph(jl,jk+1)-paph(jl,jk))
               zrnew=zrfl-zdrfl1
-              zrmin=zrfl-zcucov*max(0.,rhevap(jl)*pqsen(jl,jk) &
+              zrmin=zrfl-zcucov*max(0._kind_phys,rhevap(jl)*pqsen(jl,jk) &
      &              -pqen(jl,jk)) *zcons2*(paph(jl,jk+1)-paph(jl,jk))
               zrnew=max(zrnew,zrmin)
               zrfln=max(zrnew,0.)
-              zdrfl=min(0.,zrfln-zrfl)
-              zdenom=1./max(1.e-20,pmflxr(jl,jk)+pmflxs(jl,jk))
+              zdrfl=min(0._kind_phys,zrfln-zrfl)
+              zdenom=1./max(1.e-20_kind_phys,pmflxr(jl,jk)+pmflxs(jl,jk))
               zalfaw=foealfa(pten(jl,jk))
               if ( pten(jl,jk) < tmelt ) zalfaw = 0.
               zpdr=zalfaw*pdmfdp(jl,jk)
@@ -3331,7 +3331,7 @@
           zqsat = c2es*(foealfa(pt(jl,kk))*exp(c3les*(pt(jl,kk)-tmelt)*zl) + &
                 (1.-foealfa(pt(jl,kk)))*exp(c3ies*(pt(jl,kk)-tmelt)*zi))
           zqsat = zqsat*zqp
-          zqsat = min(0.5,zqsat)
+          zqsat = min(0.5_kind_phys,zqsat)
           zcor = 1. - vtmpc1*zqsat
           zf = foealfa(pt(jl,kk))*r5alvcp*zl**2 + &
                (1.-foealfa(pt(jl,kk)))*r5alscp*zi**2
@@ -3345,7 +3345,7 @@
               exp(c3les*(pt(jl,kk)-tmelt)*zl)+(1.-foealfa(pt(jl,kk))) * &
               exp(c3ies*(pt(jl,kk)-tmelt)*zi))
             zqsat = zqsat*zqp
-            zqsat = min(0.5,zqsat)
+            zqsat = min(0.5_kind_phys,zqsat)
             zcor = 1. - vtmpc1*zqsat
             zf = foealfa(pt(jl,kk))*r5alvcp*zl**2 + &
                  (1.-foealfa(pt(jl,kk)))*r5alscp*zi**2
@@ -3361,7 +3361,7 @@
         if ( ldflag(jl) ) then
           zqp = 1./psp(jl)
           zqsat = foeewm(pt(jl,kk))*zqp
-          zqsat = min(0.5,zqsat)
+          zqsat = min(0.5_kind_phys,zqsat)
           zcor = 1./(1.-vtmpc1*zqsat)
           zqsat = zqsat*zcor
           zcond = (pq(jl,kk)-zqsat)/(1.+zqsat*zcor*foedem(pt(jl,kk)))
@@ -3369,7 +3369,7 @@
           pt(jl,kk) = pt(jl,kk) + foeldcpm(pt(jl,kk))*zcond
           pq(jl,kk) = pq(jl,kk) - zcond
           zqsat = foeewm(pt(jl,kk))*zqp
-          zqsat = min(0.5,zqsat)
+          zqsat = min(0.5_kind_phys,zqsat)
           zcor = 1./(1.-vtmpc1*zqsat)
           zqsat = zqsat*zcor
           zcond1 = (pq(jl,kk)-zqsat)/(1.+zqsat*zcor*foedem(pt(jl,kk)))
@@ -3382,14 +3382,14 @@
       do jl = 1,klon
         zqp = 1./psp(jl)
         zqsat = foeewm(pt(jl,kk))*zqp
-        zqsat = min(0.5,zqsat)
+        zqsat = min(0.5_kind_phys,zqsat)
         zcor = 1./(1.-vtmpc1*zqsat)
         zqsat = zqsat*zcor
         zcond1 = (pq(jl,kk)-zqsat)/(1.+zqsat*zcor*foedem(pt(jl,kk)))
         pt(jl,kk) = pt(jl,kk) + foeldcpm(pt(jl,kk))*zcond1
         pq(jl,kk) = pq(jl,kk) - zcond1
         zqsat = foeewm(pt(jl,kk))*zqp
-        zqsat = min(0.5,zqsat)
+        zqsat = min(0.5_kind_phys,zqsat)
         zcor = 1./(1.-vtmpc1*zqsat)
         zqsat = zqsat*zcor
         zcond1 = (pq(jl,kk)-zqsat)/(1.+zqsat*zcor*foedem(pt(jl,kk)))
@@ -3550,7 +3550,7 @@
 !
         implicit none
         real(kind=kind_phys),intent(in):: tt
-         foealfa = min(1.,((max(rtice,min(rtwat,tt))-rtice) &
+         foealfa = min(1._kind_phys,((max(rtice,min(rtwat,tt))-rtice) &
      &  /(rtwat-rtice))**2)
 
         return

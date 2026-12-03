@@ -887,7 +887,7 @@ CONTAINS
         alp5 = 0.3
 
         ! Impose limits on the height integration for elt and the transition layer depth
-        zi2  = MIN(10000.,zw(kte-2))  !originally integrated to model top, not just 10 km.
+        zi2  = MIN(10000._kind_phys,zw(kte-2))  !originally integrated to model top, not just 10 km.
         h1=MAX(0.3*zi2,mindz)
         h1=MIN(h1,maxdz)         ! 1/2 transition layer depth
         h2=h1/2.0                ! 1/4 transition layer depth
@@ -1161,7 +1161,7 @@ CONTAINS
               !minimize influence of surface heat flux on tau far away from the PBLH.
               wt=.5*TANH((zwk - (zi2+h1))/h2) + .5
               !tau_cloud = tau_cloud*(1.-wt) + 50.*wt
-              tau_cloud = tau_cloud*(1.-wt) + MAX(100.,dzk*0.25)*wt
+              tau_cloud = tau_cloud*(1.-wt) + MAX(100._kind_phys,dzk*0.25)*wt
 
               elb = MIN(tau_cloud*SQRT(MIN(qtke(k),40.)), zwk)
               !elf = elb
@@ -1271,7 +1271,7 @@ CONTAINS
                  if (bbb .ne. 0.) then
                     !fractional distance up into the layer where TKE becomes < PE
                     tl=(-beta*(theta(izz)-theta(k)) + &
-                      & sqrt( max(0.,(beta*(theta(izz)-theta(k)))**2 + &
+                      & sqrt( max(0._kind_phys,(beta*(theta(izz)-theta(k)))**2 + &
                       &       2.*bbb*beta*(qtke(k)-zup_inf))))/bbb/beta
                  else
                     if (theta(izz) .ne. theta(k))then
@@ -1320,7 +1320,7 @@ CONTAINS
                  bbb=(theta(izz)-theta(izz-1))/dzt
                  if (bbb .ne. 0.) then
                     tl=(beta*(theta(izz)-theta(k))+ &
-                      & sqrt( max(0.,(beta*(theta(izz)-theta(k)))**2 + &
+                      & sqrt( max(0._kind_phys,(beta*(theta(izz)-theta(k)))**2 + &
                       &       2.*bbb*beta*(qtke(k)-zdo_sup))))/bbb/beta
                  else
                     if (theta(izz) .ne. theta(k)) then
@@ -1350,8 +1350,8 @@ CONTAINS
      dld = min(dld,zw(k+1))!not used in PBL anyway, only free atmos
      lb1 = min(dlu,dld)     !minimum
      !JOE-fight floating point errors
-     dlu=MAX(0.1,MIN(dlu,1000.))
-     dld=MAX(0.1,MIN(dld,1000.))
+     dlu=MAX(0.1_kind_phys,MIN(dlu,1000.))
+     dld=MAX(0.1_kind_phys,MIN(dld,1000.))
      lb2 = sqrt(dlu*dld)    !average - biased towards smallest
      !lb2 = 0.5*(dlu+dld)   !average
 
@@ -1426,7 +1426,7 @@ CONTAINS
                  if (bbb .ne. 0.) then
                     !fractional distance up into the layer where TKE becomes < PE
                     tl=(-beta*(theta(izz)-theta(iz)) + &
-                      & sqrt( max(0.,(beta*(theta(izz)-theta(iz)))**2 + &
+                      & sqrt( max(0._kind_phys,(beta*(theta(izz)-theta(iz)))**2 + &
                       &       2.*bbb*beta*(qtke(iz)-zup_inf))))/bbb/beta
                  else
                     if (theta(izz) .ne. theta(iz))then
@@ -1475,7 +1475,7 @@ CONTAINS
                  bbb=(theta(izz)-theta(izz-1))/dzt
                  if (bbb .ne. 0.) then
                     tl=(beta*(theta(izz)-theta(iz))+ &
-                      & sqrt( max(0.,(beta*(theta(izz)-theta(iz)))**2 + &
+                      & sqrt( max(0._kind_phys,(beta*(theta(izz)-theta(iz)))**2 + &
                       &       2.*bbb*beta*(qtke(iz)-zdo_sup))))/bbb/beta
                  else
                     if (theta(izz) .ne. theta(iz)) then
@@ -1505,8 +1505,8 @@ CONTAINS
         dld(iz) = min(dld(iz),zw(iz+1))!not used in PBL anyway, only free atmos
         lb1(iz) = min(dlu(iz),dld(iz))     !minimum
         !JOE-fight floating point errors
-        dlu(iz)=MAX(0.1,MIN(dlu(iz),1000.))
-        dld(iz)=MAX(0.1,MIN(dld(iz),1000.))
+        dlu(iz)=MAX(0.1_kind_phys,MIN(dlu(iz),1000.))
+        dld(iz)=MAX(0.1_kind_phys,MIN(dld(iz),1000.))
         lb2(iz) = sqrt(dlu(iz)*dld(iz))    !average - biased towards smallest
         !lb2(iz) = 0.5*(dlu(iz)+dld(iz))   !average
 
@@ -2665,7 +2665,7 @@ CONTAINS
            esat = esat_blend(t,t0c,tice)
            !SATURATED SPECIFIC HUMIDITY
            !qsl=ep_2*esat/(p(k)-ep_3*esat)
-           qsl=ep_2*esat/max(1.e-4,(p(k)-ep_3*esat))
+           qsl=ep_2*esat/max(1.e-4_kind_phys,(p(k)-ep_3*esat))
            !dqw/dT: Clausius-Clapeyron
            dqsl = qsl*ep_2*xlv/( r_d*t**2 )
 
@@ -2694,7 +2694,7 @@ CONTAINS
            !ESTIMATED LIQUID WATER CONTENT (UNNORMALIZED)
            ql(k) = alp(k)*sgm(k)*qll
            !LIMIT SPECIES TO TEMPERATURE RANGES
-           liq_frac = min(1.0, max(0.0,(t-240.0)/29.0))
+           liq_frac = min(1.0_kind_phys, max(0.0_kind_phys,(t-240.0)/29.0))
            qc_bl1D(k) = liq_frac*ql(k)
            qi_bl1D(k) = (1.0 - liq_frac)*ql(k)
 
@@ -2722,7 +2722,7 @@ CONTAINS
            esat = esat_blend(t,t0c,tice)
            !SATURATED SPECIFIC HUMIDITY
            !qsl=ep_2*esat/(p(k)-ep_3*esat)
-           qsl=ep_2*esat/max(1.e-4,(p(k)-ep_3*esat))
+           qsl=ep_2*esat/max(1.e-4_kind_phys,(p(k)-ep_3*esat))
            !dqw/dT: Clausius-Clapeyron
            dqsl = qsl*ep_2*xlv/( r_d*t**2 )
 
@@ -2751,7 +2751,7 @@ CONTAINS
            qll  = MAX( cldfra_bl1D(K)*q1k + eq1, 0.0 )
            !ESTIMATED LIQUID WATER CONTENT (UNNORMALIZED)
            ql (k) = alp(k)*sgm(k)*qll
-           liq_frac = min(1.0, max(0.0,(t-240.0)/29.0))
+           liq_frac = min(1.0_kind_phys, max(0.0_kind_phys,(t-240.0)/29.0))
            qc_bl1D(k) = liq_frac*ql(k)
            qi_bl1D(k) = (1.0 - liq_frac)*ql(k)
 
@@ -2785,7 +2785,7 @@ CONTAINS
            t      = th(k)*exner(k)
            xl     = xl_blend(t,t0c,tice,cice,cliq,cpv,xls,xlv) ! obtain latent heat
            qsat_tk= qsat_blend(t,t0c,tice,p(k))                ! saturation water vapor mixing ratio at tk and p
-           rh(k)  = MAX(MIN(rhmax, qw(k)/MAX(1.E-10,qsat_tk)),0.001_kind_phys)
+           rh(k)  = MAX(MIN(rhmax, qw(k)/MAX(1.E-10_kind_phys,qsat_tk)),0.001_kind_phys)
 
            !dqw/dT: Clausius-Clapeyron
            dqsl   = qsat_tk*ep_2*xlv/( r_d*t**2 )
@@ -2853,7 +2853,7 @@ CONTAINS
            !Waynes LES fit  - over-diffuse, when limits removed from vt & vq & fng
            !cldfra_bl1D(K) = max(0., min(1., 0.5+0.36*atan(1.2*(q1(k)+0.4))))
            !Best compromise: Improves marine stratus without adding much cold bias.
-           cldfra_bl1D(k) = max(0., min(1., 0.5+0.36*atan(1.8*(q1(k)+0.2))))
+           cldfra_bl1D(k) = max(0._kind_phys, min(1._kind_phys, 0.5+0.36*atan(1.8*(q1(k)+0.2))))
 
            ! Specify hydrometeors
            ! JAYMES- this option added 8 May 2015
@@ -2881,7 +2881,7 @@ CONTAINS
               cldfra_bl1D(k) = 0.0
            endif
 
-           liq_frac = MIN(1.0, MAX(0.0, (t-tice)/(tliq-tice)))
+           liq_frac = MIN(1.0_kind_phys, MAX(0.0_kind_phys, (t-tice)/(tliq-tice)))
            qc_bl1D(k) = liq_frac*ql_water       ! apply liq_frac to ql_water and ql_ice
            qi_bl1D(k) = (1.0-liq_frac)*ql_ice
 
@@ -2925,7 +2925,7 @@ CONTAINS
 
            cfmax = min(cldfra_bl1D(k), 0.6_kind_phys)
            !Further limit the cf going into vt & vq near the surface
-           zsl   = min(max(25., 0.1*pblh2), 100.)
+           zsl   = min(max(25._kind_phys, 0.1*pblh2), 100.)
            wt    = min(zagl/zsl, 1.0) !=0 at z=0 m, =1 above ekman layer
            cfmax = cfmax*wt
 
@@ -2950,8 +2950,8 @@ CONTAINS
            fac_damp = min(zagl * 0.0025, 1.0)
            !cld_factor = 1.0 + fac_damp*MAX(0.0, ( RH(k) - 0.75 ) / 0.26 )**1.9 !HRRRv4
            !cld_factor = 1.0 + fac_damp*min((max(0.0, ( RH(k) - 0.92 )) / 0.25 )**2, 0.3)
-           cld_factor = 1.0 + fac_damp*min((max(0.0, ( RH(k) - 0.92 )) / 0.145)**2, 0.37)
-           cldfra_bl1D(K) = min( 1., cld_factor*cldfra_bl1D(K) )
+           cld_factor = 1.0 + fac_damp*min((max(0.0_kind_phys, ( RH(k) - 0.92 )) / 0.145)**2, 0.37)
+           cldfra_bl1D(K) = min( 1._kind_phys, cld_factor*cldfra_bl1D(K) )
         enddo
 
       END SELECT !end cloudPDF option
@@ -4122,9 +4122,9 @@ ENDIF
                                   qimin = 0.0
 
     do k = kte, 1, -1  ! From the top to the surface
-       dqc2 = max(0.0, qcmin-qc(k)) !qc deficit (>=0)
-       dqi2 = max(0.0, qimin-qi(k)) !qi deficit (>=0)
-       dqs2 = max(0.0, qimin-qs(k)) !qs deficit (>=0)
+       dqc2 = max(0.0_kind_phys, qcmin-qc(k)) !qc deficit (>=0)
+       dqi2 = max(0.0_kind_phys, qimin-qi(k)) !qi deficit (>=0)
+       dqs2 = max(0.0_kind_phys, qimin-qs(k)) !qs deficit (>=0)
 
        !fix tendencies
        dqc(k) = dqc(k) +  dqc2/delt
@@ -4142,7 +4142,7 @@ ENDIF
                           xlscp/exner(k)*(dqi2+dqs2)
 
        !then fix qv
-       dqv2   = max(0.0, qvmin-qv(k)) !qv deficit (>=0)
+       dqv2   = max(0.0_kind_phys, qvmin-qv(k)) !qv deficit (>=0)
        dqv(k) = dqv(k) + dqv2/delt
        qv(k)  = qv(k)  + dqv2
        if( k .ne. 1 ) then
@@ -4162,7 +4162,7 @@ ENDIF
         do k = 1, kte
            if( qv(k) .gt. 2.0*qvmin ) sum = sum + qv(k)*dp(k)
         enddo
-        aa = dqv2*dp(1)/max(1.e-20,sum)
+        aa = dqv2*dp(1)/max(1.e-20_kind_phys,sum)
         if( aa .lt. 0.5 ) then
             do k = 1, kte
                if( qv(k) .gt. 2.0*qvmin ) then
@@ -4916,8 +4916,8 @@ ENDIF
   enddo
 
   !do nothing for small w (< 1 m/s), but linearly taper off for w > 1.0 m/s
-  maxw = max(0.,maxw - 1.0)
-  Psig_w = max(0.0, 1.0 - maxw)
+  maxw = max(0._kind_phys,maxw - 1.0)
+  Psig_w = max(0.0_kind_phys, 1.0 - maxw)
   Psig_w = min(Psig_w, Psig_shcu)
 
   !Completely shut off MF scheme for strong resolved-scale vertical velocities.
@@ -5043,7 +5043,7 @@ if ( fltv2 > 0.002 .AND. (maxwidth > minwidth) .AND. superadiabatic) then
     pwmin=0.1       ! was 0.5
     pwmax=0.4       ! was 3.0
 
-    wstar=max(1.E-2,(gtr*fltv2*pblh)**(onethird))
+    wstar=max(1.E-2_kind_phys,(gtr*fltv2*pblh)**(onethird))
     qstar=max(flq,1.0E-5)/wstar
     thstar=flt/wstar
 
@@ -5284,7 +5284,7 @@ if ( fltv2 > 0.002 .AND. (maxwidth > minwidth) .AND. superadiabatic) then
           !Reminder: w is limited to be non-negative (above)
           aratio   = MIN(UPA(K-1,I)/(1.-UPA(K-1,I)), 0.5) !limit should never get hit
           detturb  = 0.00008
-          oow      = -0.060/MAX(1.0,(0.5*(Wn+UPW(K-1,I))))   !coef for dynamical detrainment rate
+          oow      = -0.060/MAX(1.0_kind_phys,(0.5*(Wn+UPW(K-1,I))))   !coef for dynamical detrainment rate
           detrate  = MIN(MAX(oow*(Wn-UPW(K-1,I))/dz(k), detturb), .0002) ! dynamical detrainment rate (m^-1)
           detrateUV= MIN(MAX(oow*(Wn-UPW(K-1,I))/dz(k), detturb), .0001) ! dynamical detrainment rate (m^-1) 
           envm_thl(k)=envm_thl(k) + (0.5*(thl_ent + UPTHL(K-1,I)) - thl(k))*detrate*aratio*MIN(dzp,dzpmax)
@@ -5602,7 +5602,7 @@ IF (nup2 > 0) THEN
             !SATURATED VAPOR PRESSURE
             esat = esat_blend(tk(k),t0c,tice)
             !SATURATED SPECIFIC HUMIDITY
-            qsl=ep_2*esat/max(1.e-7,(p(k)-ep_3*esat)) 
+            qsl=ep_2*esat/max(1.e-7_kind_phys,(p(k)-ep_3*esat)) 
 
             !condensed liquid in the plume on mass levels
             if (edmf_qc(k)>0.0 .and. edmf_qc(k-1)>0.0) then
@@ -6076,7 +6076,7 @@ SUBROUTINE DDMF_JPL(kts,kte,dt,zw,dz,p,              &
       ! wstar_rad, following Lock and MacVean (1999a)
       wst_rad = ( grav * zw(qlTop) * F0 / (refTHL * rho(qlTop) * cp) ) ** (0.333)
       wst_rad = max(wst_rad, 0.1)
-      wstar   = max(0.,(grav/thv(1)*wthv*pblh)**(onethird))
+      wstar   = max(0._kind_phys,(grav/thv(1)*wthv*pblh)**(onethird))
       went    = thv(1) / ( grav * jump_thetav * zw(qlTop) ) * &
                 (0.15 * (wstar**3 + 5*ust**3) + 0.35 * wst_rad**3 )
       qstar  = abs(went*jump_qt/wst_rad)
