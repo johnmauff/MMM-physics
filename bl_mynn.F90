@@ -427,9 +427,10 @@
 
  call bl_mynn_ws_ensure(kts,kte,kme,nchem,ndvel,ite-its+1)
 
- ! one column per thread; the column routines are acc routine seq, their work arrays the
- ! workspace slice jcol (bl_mynn_workspace), the arguments present (bl_mynn_compat)
- !$acc parallel loop gang vector default(present) private(bfxpbl,ch1,cloudflg,cpm,delt2,dthvx,dx1, &
+ ! one column per gang (vector length 32: the column's independent k loops may use the
+ ! lanes, the rest runs on one lane); the column routines are acc routine seq, their work
+ ! arrays the workspace slice jcol (bl_mynn_workspace), the arguments present (bl_mynn_compat)
+ !$acc parallel loop gang vector_length(32) default(present) private(bfxpbl,ch1,cloudflg,cpm,delt2,dthvx,dx1, &
  !$acc   emis_ant_no1,ent_eff,exnerg,flq,flqc,flqv,flt,fltv,frp1,hfx1,ic,initialize_qke,k,kk, &
  !$acc   kminrad,kpbl1,ktop_plume1,maxkhtopdown,maxmf1,maxwidth1,minrad,nsub,pblh1,phh,phi_m,pmz, &
  !$acc   ps1,psig_bl,psig_shcu,qc_bl2,qfx1,qi_bl2,qsfc1,radflux,radsum,rcldb,rmol1,rvls,sqcg,templ, &
@@ -882,6 +883,7 @@
 
     !--- calls subroutine dmp_mf():
     if(bl_mynn_edmf) then
+       call dmp_mf_init_plumes(kts,kte,jcol)
        call dmp_mf( i,                             &
                 kts,kte,delt,ws_run_zw(:, jcol),ws_run_dz1(:, jcol),ws_run_p1(:, jcol),ws_run_rho1(:, jcol),       &
                 bl_mynn_edmf_mom,                  &

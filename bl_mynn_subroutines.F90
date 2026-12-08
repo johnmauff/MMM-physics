@@ -99,6 +99,7 @@
  public:: ws_tnd_a,ws_tnd_b,ws_tnd_c,ws_tnd_d,ws_tnd_x,ws_tnd_rhoz
  public:: ws_tnd_khdz,ws_tnd_kmdz,ws_cnd_alp,ws_cnd_a,ws_cnd_bet,ws_cnd_b
  public:: ws_cnd_ql,ws_cnd_q1,ws_cnd_rh,ws_prd_tke_up,ws_prd_dzinv,ws_prd_qkw
+ public:: ws_cnd_zagl
  public:: ws_prd_bp,ws_prd_rp,ws_prd_df3q,ws_prd_dtz,ws_prd_a,ws_prd_b
  public:: ws_prd_c,ws_prd_d,ws_prd_x,ws_prd_rhoinv,ws_prd_rhoz,ws_prd_kqdz
  public:: ws_prd_kmdz,ws_trb_qkw,ws_trb_dtl,ws_trb_dqw,ws_trb_dtv,ws_trb_gm
@@ -197,6 +198,7 @@
  real(kind=kind_phys),allocatable,dimension(:,:):: ws_cnd_ql
  real(kind=kind_phys),allocatable,dimension(:,:):: ws_cnd_q1
  real(kind=kind_phys),allocatable,dimension(:,:):: ws_cnd_rh
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_cnd_zagl
  real(kind=kind_phys),allocatable,dimension(:,:):: ws_prd_tke_up
  real(kind=kind_phys),allocatable,dimension(:,:):: ws_prd_dzinv
  real(kind=kind_phys),allocatable,dimension(:,:):: ws_prd_qkw
@@ -377,6 +379,7 @@
  !$acc declare create(ws_tnd_a,ws_tnd_b,ws_tnd_c,ws_tnd_d,ws_tnd_x)
  !$acc declare create(ws_tnd_rhoz,ws_tnd_khdz,ws_tnd_kmdz,ws_cnd_alp,ws_cnd_a)
  !$acc declare create(ws_cnd_bet,ws_cnd_b,ws_cnd_ql,ws_cnd_q1,ws_cnd_rh)
+ !$acc declare create(ws_cnd_zagl)
  !$acc declare create(ws_prd_tke_up,ws_prd_dzinv,ws_prd_qkw,ws_prd_bp,ws_prd_rp)
  !$acc declare create(ws_prd_df3q,ws_prd_dtz,ws_prd_a,ws_prd_b,ws_prd_c)
  !$acc declare create(ws_prd_d,ws_prd_x,ws_prd_rhoinv,ws_prd_rhoz,ws_prd_kqdz)
@@ -432,6 +435,7 @@
     deallocate(ws_tnd_rhoinv,ws_tnd_a,ws_tnd_b,ws_tnd_c,ws_tnd_d,ws_tnd_x)
     deallocate(ws_tnd_rhoz,ws_tnd_khdz,ws_tnd_kmdz,ws_cnd_alp,ws_cnd_a,ws_cnd_bet)
     deallocate(ws_cnd_b,ws_cnd_ql,ws_cnd_q1,ws_cnd_rh,ws_prd_tke_up,ws_prd_dzinv)
+    deallocate(ws_cnd_zagl)
     deallocate(ws_prd_qkw,ws_prd_bp,ws_prd_rp,ws_prd_df3q,ws_prd_dtz,ws_prd_a)
     deallocate(ws_prd_b,ws_prd_c,ws_prd_d,ws_prd_x,ws_prd_rhoinv,ws_prd_rhoz)
     deallocate(ws_prd_kqdz,ws_prd_kmdz,ws_trb_qkw,ws_trb_dtl,ws_trb_dqw,ws_trb_dtv)
@@ -531,6 +535,7 @@
  allocate(ws_cnd_ql(kts:kte,ncol))
  allocate(ws_cnd_q1(kts:kte,ncol))
  allocate(ws_cnd_rh(kts:kte,ncol))
+ allocate(ws_cnd_zagl(kts:kte,ncol))
  allocate(ws_prd_tke_up(kts:kte,ncol))
  allocate(ws_prd_dzinv(kts:kte,ncol))
  allocate(ws_prd_qkw(kts:kte,ncol))
@@ -969,7 +974,7 @@ MODULE bl_mynn_subroutines
 
   implicit none
   private
-  public:: dmp_mf,                   &
+  public:: dmp_mf,dmp_mf_init_plumes,                   &
            ddmf_jpl,                 &
            topdown_cloudrad,         &
            get_pblh,                 &
@@ -3232,7 +3237,7 @@ CONTAINS
 
 !-------------------------------------------------------------------
 
-    !$acc routine seq
+    !$acc routine vector
     integer, intent(in) :: jcol   ! column slice of the workspace
     integer, intent(in)   :: kts,kte, bl_mynn_cloudpdf
 
@@ -3289,6 +3294,7 @@ CONTAINS
 ! the "final" subgrid-cloud properties.
 ! JAYMES:  added 3 Nov 2016, adapted from G. Thompson
 
+    !$acc loop seq
     DO k = kte-3, kts, -1
        theta1 = th(k)
        theta2 = th(k+2)
@@ -3308,6 +3314,7 @@ CONTAINS
 
       CASE (0) ! ORIGINAL MYNN PARTIAL-CONDENSATION SCHEME
 
+        !$acc loop seq
         DO k = kts,kte-1
            t  = th(k)*exner(k)
 
@@ -3376,6 +3383,7 @@ CONTAINS
 
       CASE (1, -1) !ALTERNATIVE FORM (Nakanishi & Niino 2004 BLM, eq. B6, and
                        !Kuwano-Yoshida et al. 2010 QJRMS, eq. 7):
+        !$acc loop seq
         DO k = kts,kte-1
            t  = th(k)*exner(k)
            !SATURATED VAPOR PRESSURE
@@ -3438,9 +3446,19 @@ CONTAINS
         pblh2=MAX(10._kind_phys,pblh1)
         zagl = 0.
         dzm1 = 0.
+        ! height above ground at the layer midpoints (running sum, kept in this order), so the
+        ! main loop below is independent in k and runs on the vector lanes
+        !$acc loop seq
         DO k = kts,kte-1
            zagl   = zagl + 0.5*(dz(k) + dzm1)
            dzm1   = dz(k)
+           ws_cnd_zagl(k, jcol) = zagl
+        ENDDO
+        !$acc loop vector private(zagl,t,xl,qsat_tk,dqsl,rsl,cpm,qw_pert,qmq,r3sq,wt,qpct,q1_rh, &
+        !$acc   rh_hack,wt2,q1k,maxqc,ql_water,ql_ice,liq_frac,fng,cfmax,zsl,bb,qww,alpha,beta, &
+        !$acc   fac_damp,cld_factor)
+        DO k = kts,kte-1
+           zagl   = ws_cnd_zagl(k, jcol)
 
            t      = th(k)*exner(k)
            xl     = xl_blend(t,t0c,tice,cice,cliq,cpv,xls,xlv) ! obtain latent heat
@@ -3618,6 +3636,7 @@ CONTAINS
 
       !For testing purposes only, option for isolating on the mass-flux clouds.
       IF (bl_mynn_cloudpdf .LT. 0) THEN
+         !$acc loop vector
          DO k = kts,kte-1
             cldfra_bl1D(k) = 0.0
             qc_bl1D(k) = 0.0
@@ -3679,7 +3698,7 @@ CONTAINS
        &bl_mynn_mixscalars                    , jcol)
 
 !-------------------------------------------------------------------
-    !$acc routine seq
+    !$acc routine vector
     integer, intent(in) :: jcol   ! column slice of the workspace
     integer, intent(in) :: kts,kte
 
@@ -3755,6 +3774,7 @@ CONTAINS
     ws_tnd_khdz(kts, jcol)  =ws_tnd_rhoz(kts, jcol)*dfh(kts)
     ws_tnd_kmdz(kts, jcol)  =ws_tnd_rhoz(kts, jcol)*dfm(kts)
     ws_tnd_delp(kts, jcol)  = psfc - (p(kts+1)*dz(kts) + p(kts)*dz(kts+1))/(dz(kts)+dz(kts+1))
+    !$acc loop vector private(dzk)
     DO k=kts+1,kte
        ws_tnd_dtz(k, jcol)   =delt/dz(k)
        ws_tnd_rhoz(k, jcol)  =(rho(k)*dz(k-1) + rho(k-1)*dz(k))/(dz(k-1)+dz(k))
@@ -3764,6 +3784,7 @@ CONTAINS
        ws_tnd_khdz(k, jcol)  = ws_tnd_rhoz(k, jcol)*dfh(k)
        ws_tnd_kmdz(k, jcol)  = ws_tnd_rhoz(k, jcol)*dfm(k)
     ENDDO
+    !$acc loop vector
     DO k=kts+1,kte-1
        ws_tnd_delp(k, jcol)  = (p(k)*dz(k-1) + p(k-1)*dz(k))/(dz(k)+dz(k-1)) - &
                   (p(k+1)*dz(k) + p(k)*dz(k+1))/(dz(k)+dz(k+1))
@@ -3774,6 +3795,7 @@ CONTAINS
     ws_tnd_kmdz(kte+1, jcol)=ws_tnd_rhoz(kte+1, jcol)*dfm(kte)
 
     !stability criteria for mf
+    !$acc loop vector
     DO k=kts+1,kte-1
        ws_tnd_khdz(k, jcol) = MAX(ws_tnd_khdz(k, jcol),  0.5*s_aw(k))
        ws_tnd_khdz(k, jcol) = MAX(ws_tnd_khdz(k, jcol), -0.5*(s_aw(k)-s_aw(k+1)))
@@ -3804,6 +3826,7 @@ CONTAINS
            & + ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*sd_awu(k+1)*onoff               &
            & + sub_u(k)*delt + det_u(k)*delt
 
+    !$acc loop vector
     do k=kts+1,kte-1
        ws_tnd_a(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_kmdz(k, jcol)*ws_tnd_rhoinv(k, jcol)                         &
            &  + 0.5*ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*s_aw(k)*onoff              &
@@ -3841,6 +3864,7 @@ CONTAINS
     CALL tridiag2(kte,ws_tnd_a(:, jcol),ws_tnd_b(:, jcol),ws_tnd_c(:, jcol),ws_tnd_d(:, jcol),ws_tnd_x(:, jcol), jcol)
 !    CALL tridiag3(kte,a,b,c,d,x)
 
+    !$acc loop vector
     DO k=kts,kte
 !       du(k)=(d(k-kts+1)-u(k))/delt
        du(k)=(ws_tnd_x(k, jcol)-u(k))/delt
@@ -3865,6 +3889,7 @@ CONTAINS
         &  + ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*sd_awv(k+1)*onoff                 &
         &  + sub_v(k)*delt + det_v(k)*delt
 
+    !$acc loop vector
     do k=kts+1,kte-1
        ws_tnd_a(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_kmdz(k, jcol)*ws_tnd_rhoinv(k, jcol)                         &
          & + 0.5*ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*s_aw(k)*onoff                 &
@@ -3902,6 +3927,7 @@ CONTAINS
     CALL tridiag2(kte,ws_tnd_a(:, jcol),ws_tnd_b(:, jcol),ws_tnd_c(:, jcol),ws_tnd_d(:, jcol),ws_tnd_x(:, jcol), jcol)
 !    CALL tridiag3(kte,a,b,c,d,x)
 
+    !$acc loop vector
     DO k=kts,kte
 !       dv(k)=(d(k-kts+1)-v(k))/delt
        dv(k)=(ws_tnd_x(k, jcol)-v(k))/delt
@@ -3939,6 +3965,7 @@ CONTAINS
        & - ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*s_awthl(k+1) -ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*sd_awthl(k+1) + &
        & diss_heat(k)*delt + sub_thl(k)*delt + det_thl(k)*delt
 
+    !$acc loop vector
     DO k=kts+1,kte-1
        ws_tnd_a(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_khdz(k, jcol)*ws_tnd_rhoinv(k, jcol)     + 0.5*ws_tnd_dtz(k, &
           & jcol)*ws_tnd_rhoinv(k, jcol)*s_aw(k) + 0.5*ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*sd_aw(k)
@@ -3977,6 +4004,7 @@ CONTAINS
     CALL tridiag2(kte,ws_tnd_a(:, jcol),ws_tnd_b(:, jcol),ws_tnd_c(:, jcol),ws_tnd_d(:, jcol),ws_tnd_x(:, jcol), jcol)
 !    CALL tridiag3(kte,a,b,c,d,x)
 
+    !$acc loop vector
     DO k=kts,kte
        !thl(k)=d(k-kts+1)
        thl(k)=ws_tnd_x(k, jcol)
@@ -4015,6 +4043,7 @@ IF (bl_mynn_mixqt) THEN
     ws_tnd_d(k, jcol)=sqw(k)  + ws_tnd_dtz(k, jcol)*rhosfc*flq*ws_tnd_rhoinv(k, jcol) + qcd(k)*delt - ws_tnd_dtz(k, &
        & jcol)*ws_tnd_rhoinv(k, jcol)*s_awqt(k+1) - ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*sd_awqt(k+1)
 
+    !$acc loop vector
     DO k=kts+1,kte-1
        ws_tnd_a(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_khdz(k, jcol)*ws_tnd_rhoinv(k, jcol)     + 0.5*ws_tnd_dtz(k, &
           & jcol)*ws_tnd_rhoinv(k, jcol)*s_aw(k) + 0.5*ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*sd_aw(k)
@@ -4089,6 +4118,7 @@ IF (.not. bl_mynn_mixqt) THEN
        &  - ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*s_awqc(k+1) - ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*sd_awqc(k+1) + &
        &  det_sqc(k)*delt
 
+    !$acc loop vector
     DO k=kts+1,kte-1
        ws_tnd_a(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_khdz(k, jcol)*ws_tnd_rhoinv(k, jcol)     + 0.5*ws_tnd_dtz(k, &
           & jcol)*ws_tnd_rhoinv(k, jcol)*s_aw(k) + 0.5*ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*sd_aw(k)
@@ -4161,6 +4191,7 @@ IF (.not. bl_mynn_mixqt) THEN
        &  - ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*s_awqv(k+1) - ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*sd_awqv(k+1) + &
        & sub_sqv(k)*delt + det_sqv(k)*delt
 
+    !$acc loop vector
     DO k=kts+1,kte-1
        ws_tnd_a(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_khdz(k, jcol)*ws_tnd_rhoinv(k, jcol)     + 0.5*ws_tnd_dtz(k, &
           & jcol)*ws_tnd_rhoinv(k, jcol)*s_aw(k) + 0.5*ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*sd_aw(k)
@@ -4216,6 +4247,7 @@ IF (bl_mynn_cloudmix .AND. FLAG_QI) THEN
     ws_tnd_c(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_khdz(k+1, jcol)*ws_tnd_rhoinv(k, jcol)
     ws_tnd_d(k, jcol)=sqi(k)
 
+    !$acc loop vector
     DO k=kts+1,kte-1
        ws_tnd_a(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_khdz(k, jcol)*ws_tnd_rhoinv(k, jcol)
        ws_tnd_b(k, jcol)=1.+ws_tnd_dtz(k, jcol)*(ws_tnd_khdz(k, jcol)+ws_tnd_khdz(k+1, jcol))*ws_tnd_rhoinv(k, jcol)
@@ -4266,6 +4298,7 @@ IF (bl_mynn_cloudmix .AND. .false.) THEN
     ws_tnd_c(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_khdz(k+1, jcol)*ws_tnd_rhoinv(k, jcol)
     ws_tnd_d(k, jcol)=sqs(k)
 
+    !$acc loop vector
     DO k=kts+1,kte-1
        ws_tnd_a(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_khdz(k, jcol)*ws_tnd_rhoinv(k, jcol)
        ws_tnd_b(k, jcol)=1.+ws_tnd_dtz(k, jcol)*(ws_tnd_khdz(k, jcol)+ws_tnd_khdz(k+1, jcol))*ws_tnd_rhoinv(k, jcol)
@@ -4305,6 +4338,7 @@ IF (bl_mynn_cloudmix .AND. FLAG_QNI .AND. &
        & jcol)*ws_tnd_rhoinv(k, jcol)*s_aw(k+1)*nonloc
     ws_tnd_d(k, jcol)=qni(k)  - ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*s_awqni(k+1)*nonloc
 
+    !$acc loop vector
     DO k=kts+1,kte-1
        ws_tnd_a(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_khdz(k, jcol)*ws_tnd_rhoinv(k, jcol)     + 0.5*ws_tnd_dtz(k, &
           & jcol)*ws_tnd_rhoinv(k, jcol)*s_aw(k)*nonloc
@@ -4325,6 +4359,7 @@ IF (bl_mynn_cloudmix .AND. FLAG_QNI .AND. &
     CALL tridiag2(kte,ws_tnd_a(:, jcol),ws_tnd_b(:, jcol),ws_tnd_c(:, jcol),ws_tnd_d(:, jcol),ws_tnd_x(:, jcol), jcol)
 !    CALL tridiag3(kte,a,b,c,d,x)
 
+    !$acc loop vector
     DO k=kts,kte
        !qni2(k)=d(k-kts+1)
        ws_tnd_qni2(k, jcol)=ws_tnd_x(k, jcol)
@@ -4350,6 +4385,7 @@ ENDIF
        & jcol)*ws_tnd_rhoinv(k, jcol)*s_aw(k+1)*nonloc
     ws_tnd_d(k, jcol)=qnc(k)  - ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*s_awqnc(k+1)*nonloc
 
+    !$acc loop vector
     DO k=kts+1,kte-1
        ws_tnd_a(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_khdz(k, jcol)*ws_tnd_rhoinv(k, jcol)     + 0.5*ws_tnd_dtz(k, &
           & jcol)*ws_tnd_rhoinv(k, jcol)*s_aw(k)*nonloc
@@ -4370,6 +4406,7 @@ ENDIF
     CALL tridiag2(kte,ws_tnd_a(:, jcol),ws_tnd_b(:, jcol),ws_tnd_c(:, jcol),ws_tnd_d(:, jcol),ws_tnd_x(:, jcol), jcol)
 !    CALL tridiag3(kte,a,b,c,d,x)
 
+    !$acc loop vector
     DO k=kts,kte
        !qnc2(k)=d(k-kts+1)
        ws_tnd_qnc2(k, jcol)=ws_tnd_x(k, jcol)
@@ -4394,6 +4431,7 @@ IF (bl_mynn_cloudmix .AND. FLAG_QNWFA .AND. &
        & jcol)*ws_tnd_rhoinv(k, jcol)*s_aw(k+1)*nonloc
     ws_tnd_d(k, jcol)=qnwfa(k)  - ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*s_awqnwfa(k+1)*nonloc
 
+    !$acc loop vector
     DO k=kts+1,kte-1
        ws_tnd_a(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_khdz(k, jcol)*ws_tnd_rhoinv(k, jcol)     + 0.5*ws_tnd_dtz(k, &
           & jcol)*ws_tnd_rhoinv(k, jcol)*s_aw(k)*nonloc
@@ -4414,6 +4452,7 @@ IF (bl_mynn_cloudmix .AND. FLAG_QNWFA .AND. &
     CALL tridiag2(kte,ws_tnd_a(:, jcol),ws_tnd_b(:, jcol),ws_tnd_c(:, jcol),ws_tnd_d(:, jcol),ws_tnd_x(:, jcol), jcol)
 !    CALL tridiag3(kte,a,b,c,d,x)
 
+    !$acc loop vector
     DO k=kts,kte
        !qnwfa2(k)=d(k)
        ws_tnd_qnwfa2(k, jcol)=ws_tnd_x(k, jcol)
@@ -4439,6 +4478,7 @@ IF (bl_mynn_cloudmix .AND. FLAG_QNIFA .AND. &
        & jcol)*ws_tnd_rhoinv(k, jcol)*s_aw(k+1)*nonloc
     ws_tnd_d(k, jcol)=qnifa(k)  - ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*s_awqnifa(k+1)*nonloc
 
+    !$acc loop vector
     DO k=kts+1,kte-1
        ws_tnd_a(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_khdz(k, jcol)*ws_tnd_rhoinv(k, jcol)     + 0.5*ws_tnd_dtz(k, &
           & jcol)*ws_tnd_rhoinv(k, jcol)*s_aw(k)*nonloc
@@ -4459,6 +4499,7 @@ IF (bl_mynn_cloudmix .AND. FLAG_QNIFA .AND. &
     CALL tridiag2(kte,ws_tnd_a(:, jcol),ws_tnd_b(:, jcol),ws_tnd_c(:, jcol),ws_tnd_d(:, jcol),ws_tnd_x(:, jcol), jcol)
 !    CALL tridiag3(kte,a,b,c,d,x)
 
+    !$acc loop vector
     DO k=kts,kte
        !qnifa2(k)=d(k-kts+1)
        ws_tnd_qnifa2(k, jcol)=ws_tnd_x(k, jcol)
@@ -4484,6 +4525,7 @@ IF (bl_mynn_cloudmix .AND. FLAG_QNBCA .AND. &
        & jcol)*ws_tnd_rhoinv(k, jcol)*s_aw(k+1)*nonloc
     ws_tnd_d(k, jcol)=qnbca(k)  - ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*s_awqnbca(k+1)*nonloc
 
+    !$acc loop vector
     DO k=kts+1,kte-1
        ws_tnd_a(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_khdz(k, jcol)*ws_tnd_rhoinv(k, jcol)     + 0.5*ws_tnd_dtz(k, &
           & jcol)*ws_tnd_rhoinv(k, jcol)*s_aw(k)*nonloc
@@ -4504,6 +4546,7 @@ IF (bl_mynn_cloudmix .AND. FLAG_QNBCA .AND. &
    CALL tridiag2(kte,ws_tnd_a(:, jcol),ws_tnd_b(:, jcol),ws_tnd_c(:, jcol),ws_tnd_d(:, jcol),ws_tnd_x(:, jcol), jcol)
 !    CALL tridiag3(kte,a,b,c,d,x)
 
+    !$acc loop vector
     DO k=kts,kte
        !qnbca2(k)=d(k-kts+1)
        ws_tnd_qnbca2(k, jcol)=ws_tnd_x(k, jcol)
@@ -4526,6 +4569,7 @@ IF (FLAG_OZONE) THEN
     ws_tnd_c(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_khdz(k+1, jcol)*ws_tnd_rhoinv(k, jcol)
     ws_tnd_d(k, jcol)=ozone(k)
 
+    !$acc loop vector
     DO k=kts+1,kte-1
        ws_tnd_a(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_khdz(k, jcol)*ws_tnd_rhoinv(k, jcol)
        ws_tnd_b(k, jcol)=1.+ws_tnd_dtz(k, jcol)*(ws_tnd_khdz(k, jcol)+ws_tnd_khdz(k+1, jcol))*ws_tnd_rhoinv(k, jcol)
@@ -4543,6 +4587,7 @@ IF (FLAG_OZONE) THEN
     CALL tridiag2(kte,ws_tnd_a(:, jcol),ws_tnd_b(:, jcol),ws_tnd_c(:, jcol),ws_tnd_d(:, jcol),ws_tnd_x(:, jcol), jcol)
 !    CALL tridiag3(kte,a,b,c,d,x)
 
+    !$acc loop vector
     DO k=kts,kte
        !ozone2(k)=d(k-kts+1)
        dozone(k)=(ws_tnd_x(k, jcol)-ozone(k))/delt
@@ -4557,6 +4602,7 @@ ENDIF
 !!============================================
 
    IF (bl_mynn_mixqt) THEN
+      !$acc loop vector private(th_new,t,qsat,portion_qc,portion_qi,condensate)
       DO k=kts,kte
          !compute updated theta using updated thl and old condensate
          th_new = thl(k) + xlvcp/exner(k)*sqc(k) &
@@ -4589,6 +4635,7 @@ ENDIF
     !=====================
     ! WATER VAPOR TENDENCY
     !=====================
+    !$acc loop vector
     DO k=kts,kte
        Dqv(k)=(ws_tnd_sqv2(k, jcol) - sqv(k))/delt
        !if (sqv2(k) < 0.0)print*,"neg qv:",sqv2(k),k
@@ -4600,11 +4647,13 @@ ENDIF
       !=====================
       !print*,"FLAG_QC:",FLAG_QC
       IF (FLAG_QC) THEN
+         !$acc loop vector
          DO k=kts,kte
             Dqc(k)=(ws_tnd_sqc2(k, jcol) - sqc(k))/delt
             !if (sqc2(k) < 0.0)print*,"neg qc:",sqc2(k),k
          ENDDO
       ELSE
+         !$acc loop vector
          DO k=kts,kte
            Dqc(k) = 0.
          ENDDO
@@ -4614,11 +4663,13 @@ ENDIF
       ! CLOUD WATER NUM CONC TENDENCY
       !===================
       IF (FLAG_QNC .AND. bl_mynn_mixscalars) THEN
+         !$acc loop vector
          DO k=kts,kte
            Dqnc(k) = (ws_tnd_qnc2(k, jcol)-qnc(k))/delt
            !IF(Dqnc(k)*delt + qnc(k) < 0.)Dqnc(k)=-qnc(k)/delt
          ENDDO 
       ELSE
+         !$acc loop vector
          DO k=kts,kte
            Dqnc(k) = 0.
          ENDDO
@@ -4628,11 +4679,13 @@ ENDIF
       ! CLOUD ICE TENDENCY
       !===================
       IF (FLAG_QI) THEN
+         !$acc loop vector
          DO k=kts,kte
            Dqi(k)=(ws_tnd_sqi2(k, jcol) - sqi(k))/delt
            !if (sqi2(k) < 0.0)print*,"neg qi:",sqi2(k),k
          ENDDO
       ELSE
+         !$acc loop vector
          DO k=kts,kte
            Dqi(k) = 0.
          ENDDO
@@ -4642,10 +4695,12 @@ ENDIF
       ! CLOUD SNOW TENDENCY
       !===================
       IF (.false.) THEN !disabled
+         !$acc loop vector
          DO k=kts,kte
            Dqs(k)=(ws_tnd_sqs2(k, jcol) - sqs(k))/delt
          ENDDO
       ELSE
+         !$acc loop vector
          DO k=kts,kte
            Dqs(k) = 0.
          ENDDO
@@ -4655,17 +4710,20 @@ ENDIF
       ! CLOUD ICE NUM CONC TENDENCY
       !===================
       IF (FLAG_QNI .AND. bl_mynn_mixscalars) THEN
+         !$acc loop vector
          DO k=kts,kte
            Dqni(k)=(ws_tnd_qni2(k, jcol)-qni(k))/delt
            !IF(Dqni(k)*delt + qni(k) < 0.)Dqni(k)=-qni(k)/delt
          ENDDO
       ELSE
+         !$acc loop vector
          DO k=kts,kte
            Dqni(k)=0.
          ENDDO
       ENDIF
     ELSE !-MIX CLOUD SPECIES?
       !CLOUDS ARE NOT MIXED (when bl_mynn_cloudmix == .false.)
+      !$acc loop vector
       DO k=kts,kte
          Dqc(k) =0.
          Dqnc(k)=0.
@@ -4683,6 +4741,7 @@ ENDIF
     !=====================
     ! OZONE TENDENCY CHECK
     !=====================
+    !$acc loop vector
     DO k=kts,kte
        IF(Dozone(k)*delt + ozone(k) < 0.) THEN
          Dozone(k)=-ozone(k)*0.99/delt
@@ -4693,6 +4752,7 @@ ENDIF
     ! THETA TENDENCY
     !===================
     IF (FLAG_QI) THEN
+      !$acc loop vector
       DO k=kts,kte
          Dth(k)=(thl(k) + xlvcp/exner(k)*ws_tnd_sqc2(k, jcol)          &
            &            + xlscp/exner(k)*(ws_tnd_sqi2(k, jcol)+sqs(k)) &
@@ -4704,6 +4764,7 @@ ENDIF
          !  &               - th(k))/delt
       ENDDO
     ELSE
+      !$acc loop vector
       DO k=kts,kte
          Dth(k)=(thl(k)+xlvcp/exner(k)*ws_tnd_sqc2(k, jcol) - th(k))/delt
          !Use form from Tripoli and Cotton (1981) with their
@@ -4718,6 +4779,7 @@ ENDIF
     !===================
     IF (FLAG_QNWFA .AND. FLAG_QNIFA .AND. &
         bl_mynn_mixscalars) THEN
+       !$acc loop vector
        DO k=kts,kte
           !=====================
           ! WATER-friendly aerosols
@@ -4729,6 +4791,7 @@ ENDIF
           Dqnifa(k)=(ws_tnd_qnifa2(k, jcol) - qnifa(k))/delt
        ENDDO
     ELSE
+       !$acc loop vector
        DO k=kts,kte
           Dqnwfa(k)=0.
           Dqnifa(k)=0.
@@ -4739,10 +4802,12 @@ ENDIF
     ! BLACK-CARBON TENDENCIES
     !========================
     IF (FLAG_QNBCA .AND. bl_mynn_mixscalars) THEN
+       !$acc loop vector
        DO k=kts,kte
           Dqnbca(k)=(ws_tnd_qnbca2(k, jcol) - qnbca(k))/delt
        ENDDO
     ELSE
+       !$acc loop vector
        DO k=kts,kte
           Dqnbca(k)=0.
        ENDDO
@@ -4757,6 +4822,7 @@ ENDIF
 
     if (debug_code) then
        problem = .false.
+       !$acc loop seq
        do k=kts,kte
           wsp  = sqrt(u(k)**2 + v(k)**2)
           wsp2 = sqrt((u(k)+du(k)*delt)**2 + (v(k)+du(k)*delt)**2)
@@ -5328,6 +5394,40 @@ ENDIF
 !> @}
   
 ! ==================================================================
+!> Initial plume properties of dmp_mf (all plumes, all levels) for column jcol: the
+!! zeroing at the start of dmp_mf, on the vector lanes. Called by bl_mynn_run before dmp_mf.
+  SUBROUTINE dmp_mf_init_plumes(kts,kte,jcol)
+    !$acc routine vector
+    integer, intent(in) :: kts,kte,jcol
+    integer :: i,k
+    !$acc loop vector collapse(2)
+    do i = lbound(ws_mf_upw,2), ubound(ws_mf_upw,2)
+       do k = kts,kte+1
+          ws_mf_upw(k,i, jcol)=0.
+          ws_mf_upthl(k,i, jcol)=0.
+          ws_mf_upthv(k,i, jcol)=0.
+          ws_mf_upqt(k,i, jcol)=0.
+          ws_mf_upa(k,i, jcol)=0.
+          ws_mf_upu(k,i, jcol)=0.
+          ws_mf_upv(k,i, jcol)=0.
+          ws_mf_upqc(k,i, jcol)=0.
+          ws_mf_upqv(k,i, jcol)=0.
+          ws_mf_upqke(k,i, jcol)=0.
+          ws_mf_upqnc(k,i, jcol)=0.
+          ws_mf_upqni(k,i, jcol)=0.
+          ws_mf_upqnwfa(k,i, jcol)=0.
+          ws_mf_upqnifa(k,i, jcol)=0.
+          ws_mf_upqnbca(k,i, jcol)=0.
+       enddo
+    enddo
+    !$acc loop vector collapse(2)
+    do i = lbound(ws_mf_ent,2), ubound(ws_mf_ent,2)
+       do k = kts,kte
+          ws_mf_ent(k,i, jcol)=0.001
+       enddo
+    enddo
+  END SUBROUTINE dmp_mf_init_plumes
+! ==================================================================
 !>\ingroup gsd_mynn_edmf
 !! This subroutine is the Dynamic Multi-Plume (DMP) Mass-Flux Scheme.
 !! 
@@ -5531,26 +5631,12 @@ ENDIF
 !     print *,'pblh',pblh
 
 ! Initialize individual updraft properties
-  ws_mf_upw(:,:, jcol)=0.
-  ws_mf_upthl(:,:, jcol)=0.
-  ws_mf_upthv(:,:, jcol)=0.
-  ws_mf_upqt(:,:, jcol)=0.
-  ws_mf_upa(:,:, jcol)=0.
-  ws_mf_upu(:,:, jcol)=0.
-  ws_mf_upv(:,:, jcol)=0.
-  ws_mf_upqc(:,:, jcol)=0.
-  ws_mf_upqv(:,:, jcol)=0.
-  ws_mf_upqke(:,:, jcol)=0.
-  ws_mf_upqnc(:,:, jcol)=0.
-  ws_mf_upqni(:,:, jcol)=0.
-  ws_mf_upqnwfa(:,:, jcol)=0.
-  ws_mf_upqnifa(:,:, jcol)=0.
-  ws_mf_upqnbca(:,:, jcol)=0.
+! ws_mf_up*(:,:,jcol)=0 and ws_mf_ent(:,:,jcol)=0.001 are set by dmp_mf_init_plumes
+! (routine vector), which bl_mynn_run calls just before dmp_mf
   if ( mix_chem ) then
      ws_mf_upchem(kts:kte+1,1:NUP,1:nchem, jcol)=0.0
   endif
 
-  ws_mf_ent(:,:, jcol)=0.001
 ! Initialize mean updraft properties
   edmf_a  =0.
   edmf_w  =0.
