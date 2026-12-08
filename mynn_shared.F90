@@ -4,7 +4,7 @@
 
  implicit none
  private
- public:: esat_blend,qsat_blend,xl_blend
+ public:: esat_blend,qsat_blend,qsat_blend_b,xl_blend
 
 
 !> Constants used for empirical calculations of saturation vapor pressures (in function "esat") and
@@ -44,6 +44,7 @@ contains
  function esat_blend(t,t0c,tice)
  implicit none
       
+    !$acc routine seq
  real(kind=kind_phys),intent(in):: t,t0c,tice
  real(kind=kind_phys):: esat_blend,xc,esl,esi,chi
 
@@ -103,6 +104,36 @@ contains
  end function qsat_blend
 
 !=================================================================================================================
+!> qsat_blend without the optional character argument (the blended form, waterice absent):
+!! the same arithmetic, for callers in device code, where optional character arguments are
+!! best avoided.
+ function qsat_blend_b(t,t0c,tice,p)
+ implicit none
+
+    !$acc routine seq
+ real(kind=kind_phys),intent(in):: t,t0c,tice,p
+ real(kind=kind_phys):: qsat_blend_b,xc,esl,esi,rslf,rsif,chi
+
+ xc=max(-80._kind_phys,t-t0c)
+
+ if(t .ge. t0c) then
+    esl  = j0+xc*(j1+xc*(j2+xc*(j3+xc*(j4+xc*(j5+xc*(j6+xc*(j7+xc*j8)))))))
+    qsat_blend_b = 0.622*esl/(p-esl)
+ else if(t .le. tice) then
+    esi  = k0+xc*(k1+xc*(k2+xc*(k3+xc*(k4+xc*(k5+xc*(k6+xc*(k7+xc*k8)))))))
+    qsat_blend_b = 0.622*esi/(p-esi)
+ else
+    esl  = j0+xc*(j1+xc*(j2+xc*(j3+xc*(j4+xc*(j5+xc*(j6+xc*(j7+xc*j8)))))))
+    esi  = k0+xc*(k1+xc*(k2+xc*(k3+xc*(k4+xc*(k5+xc*(k6+xc*(k7+xc*k8)))))))
+    rslf = 0.622*esl/(p-esl)
+    rsif = 0.622*esi/(p-esi)
+    chi  = (t0c-t)/(t0c-tice)
+    qsat_blend_b = (1.-chi)*rslf + chi*rsif
+ end if
+
+ end function qsat_blend_b
+
+!=================================================================================================================
 !>\ingroup gsd_mynn_edmf
 !! \author jaymes- added 22 apr 2015
 !! this function interpolates the latent heats of vaporization and sublimation into a single, temperature-
@@ -111,6 +142,7 @@ contains
  function xl_blend(t,t0c,tice,cice,cliq,cpv,xls,xlv)
  implicit none
 
+    !$acc routine seq
  real(kind=kind_phys),intent(in):: t,t0c,tice
  real(kind=kind_phys),intent(in):: cice,cliq,cpv,xls,xlv
  real(kind=kind_phys):: xl_blend,xlvt,xlst,chi

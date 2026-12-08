@@ -80,6 +80,9 @@
 
   real,dimension(0:1000),save:: psim_stab,psim_unstab, &
                                 psih_stab,psih_unstab
+  ! device copies, filled by psi_init (update device) and read by the psi functions in the
+  ! sf_mynn_run kernels
+  !$acc declare create(psim_stab,psim_unstab,psih_stab,psih_unstab)
 
 
   contains
@@ -242,6 +245,10 @@
 ! local variables
 !-----------------------------
  integer:: n,i,k,l,yesno
+ ! optional arguments: presence and values taken on the host, so that the kernels below
+ ! test logicals and read local copies instead of calling present() on the device
+ logical:: has_isftcflx,has_iz0tlnd,has_ustm,has_ckcd
+ integer:: opt_isftcflx,opt_iz0tlnd
 
  real(kind=kind_phys):: ep3
  real(kind=kind_phys):: pl,thcon,tvcon,e1
@@ -280,8 +287,30 @@
 
 !-----------------------------------------------------------------------------------------------------------------
 
+ has_isftcflx = present(isftcflx)
+ has_iz0tlnd  = present(iz0tlnd)
+ has_ustm     = present(ustm)
+ has_ckcd     = present(ck) .and. present(cd) .and. present(cka) .and. present(cda)
+ opt_isftcflx = 0
+ if (has_isftcflx) opt_isftcflx = isftcflx
+ opt_iz0tlnd  = 0
+ if (has_iz0tlnd) opt_iz0tlnd = iz0tlnd
+#ifdef _OPENACC
+ ! the kernels reference every optional argument: the device build needs all of them
+ if (.not. (has_isftcflx .and. has_iz0tlnd .and. has_ustm .and. has_ckcd)) then
+    errmsg = 'sf_mynn_run: the OpenACC build needs isftcflx, iz0tlnd, ustm, ck, cka, cd, cda'
+    errflg = 1
+    return
+ endif
+#endif
+
+ !$acc data create(za,za2,thv1d,th1d,tc1d,tv1d,qvsh,psih2,psim10,psih10,wspdi,z_q,z_t, &
+ !$acc             zntstoch,govrth,thgb,thvgb,psfc,qsfcmr,gz2oz0,gz10oz0,gz2ozt,gz10ozt, &
+ !$acc             gz1ozt,zratio)
+
  ep3 = 1.-ep2
 
+ !$acc parallel loop gang vector default(present) private(pl,thcon,tvcon)
  do i=its,ite
     !convert ground & lowest layer temperature to potential temperature:
     !psfc cmb
@@ -305,6 +334,7 @@
     govrth(i)=g/th1d(i)
  enddo
 
+ !$acc parallel loop gang vector default(present) private(e1,pl)
  do i=its,ite
     if (tsk(i) .lt. 273.15) then
        !saturation vapor pressure wrt ice (svp1=.6112; 10*mb)
@@ -338,6 +368,7 @@
     cpm(i)=cp*(1.+0.84*qv1d(i))
  enddo
 
+ !$acc parallel loop gang vector default(present) private(dthdz,dthvdz,fluxc,vsgd)
  do i=its,ite
     wspd(i)=sqrt(u1d(i)*u1d(i)+v1d(i)*v1d(i))
 
@@ -401,6 +432,8 @@
 !--------------------------------------------------------------------
 !--------------------------------------------------------------------
 
+ !$acc parallel loop gang vector default(present) private(visc,restar,zolzt,zolz0,zolza,zol10,zol2,psix,psix10,oldust,psit,psit2, &
+ !$acc         psiq,psiq2,psiq10,dtg,oldtst,dqg)
  do i=its,ite
 
     !compute kinematic viscosity (m2/s) Andreas (1989) CRREL Rep. 89-11
@@ -414,8 +447,8 @@
        !--------------------------------------
        ! calculate z0 (znt)
        !--------------------------------------
-       if ( present(isftcflx) ) then
-          if ( isftcflx .eq. 0 ) then
+       if ( has_isftcflx ) then
+          if ( opt_isftcflx .eq. 0 ) then
              if (coare_opt .eq. 3.0) then
                 !COARE 3.0 (misleading subroutine name)
                 call charnock_1955(znt(i),ust(i),wspd(i),visc,za(i))
@@ -423,11 +456,11 @@
                 !COARE 3.5
                 call edson_etal_2013(znt(i),ust(i),wspd(i),visc,za(i))
              endif
-          elseif ( isftcflx .eq. 1 .or. isftcflx .eq. 2 ) then
+          elseif ( opt_isftcflx .eq. 1 .or. opt_isftcflx .eq. 2 ) then
              call davis_etal_2008(znt(i),ust(i))
-          elseif ( isftcflx .eq. 3 ) then
+          elseif ( opt_isftcflx .eq. 3 ) then
              call taylor_yelland_2001(znt(i),ust(i),wspd(i))
-          elseif ( isftcflx .eq. 4 ) then
+          elseif ( opt_isftcflx .eq. 4 ) then
              if (coare_opt .eq. 3.0) then
                 !COARE 3.0 (MISLEADING SUBROUTINE NAME)
                 call charnock_1955(znt(i),ust(i),wspd(i),visc,za(i))
@@ -463,23 +496,23 @@
        !--------------------------------------
        !calculate z_t and z_q
        !--------------------------------------
-       if ( present(isftcflx) ) then
-          if ( isftcflx .eq. 0 ) then
+       if ( has_isftcflx ) then
+          if ( opt_isftcflx .eq. 0 ) then
              if (coare_opt .eq. 3.0) then
                 call fairall_etal_2003(z_t(i),z_q(i),restar,ust(i),visc,rstoch1d(i),spp_pbl)
              else
                 !presumably, this will be published soon, but hasn't yet
                 call fairall_etal_2014(z_t(i),z_q(i),restar,ust(i),visc,rstoch1d(i),spp_pbl)
              endif
-          elseif ( isftcflx .eq. 1 ) then
+          elseif ( opt_isftcflx .eq. 1 ) then
              if (coare_opt .eq. 3.0) then
                 call fairall_etal_2003(z_t(i),z_q(i),restar,ust(i),visc,rstoch1d(i),spp_pbl)
              else
                 call fairall_etal_2014(z_t(i),z_q(i),restar,ust(i),visc,rstoch1d(i),spp_pbl)
              endif
-          elseif ( isftcflx .eq. 2 ) then
+          elseif ( opt_isftcflx .eq. 2 ) then
              call garratt_1992(z_t(i),z_q(i),zntstoch(i),restar,xland(i))
-          elseif ( isftcflx .eq. 3 ) then
+          elseif ( opt_isftcflx .eq. 3 ) then
              if (coare_opt .eq. 3.0) then
                 call fairall_etal_2003(z_t(i),z_q(i),restar,ust(i),visc,rstoch1d(i),spp_pbl)
              else
@@ -517,14 +550,14 @@
        if ( snowh(i) .ge. 0.1) then
           call andreas_2002(zntstoch(i),visc,ust(i),z_t(i),z_q(i))
        else
-          if ( present(iz0tlnd) ) then
-             if ( iz0tlnd .le. 1 ) then
+          if ( has_iz0tlnd ) then
+             if ( opt_iz0tlnd .le. 1 ) then
                 call zilitinkevich_1995(zntstoch(i),z_t(i),z_q(i),restar,&
-                           ust(i),karman,xland(i),iz0tlnd,spp_pbl,rstoch1d(i))
-             elseif ( iz0tlnd .eq. 2 ) then
+                           ust(i),karman,xland(i),opt_iz0tlnd,spp_pbl,rstoch1d(i))
+             elseif ( opt_iz0tlnd .eq. 2 ) then
                 call yang_2008(zntstoch(i),z_t(i),z_q(i),ust(i),mol(i),&
                                qstar(i),restar,visc,xland(i))
-             elseif ( iz0tlnd .eq. 3 ) then
+             elseif ( opt_iz0tlnd .eq. 3 ) then
                 !original mynn in wrf-arw used this form:
                 call garratt_1992(z_t(i),z_q(i),zntstoch(i),restar,xland(i))
              endif
@@ -737,14 +770,14 @@
      
     ! compute u* without vconv for use in hfx calc when isftcflx > 0
     wspdi(i)=max(sqrt(u1d(i)*u1d(i)+v1d(i)*v1d(i)), wmin)
-    if ( present(ustm) ) then
+    if ( has_ustm ) then
        ustm(i)=0.5*ustm(i)+0.5*karman*wspdi(i)/psix
     endif
 
     if ((xland(i)-1.5).lt.0.) then        !land
        ust(i)=max(ust(i),0.005)  !further relaxing this limit - no need to go lower
        !keep ustm = ust over land.
-       if ( present(ustm) ) ustm(i)=ust(i)
+       if ( has_ustm ) ustm(i)=ust(i)
     endif
 
     !------------------------------------------------------------
@@ -796,6 +829,7 @@
       !----------------------------------------------------------
       !  compute surface heat and moisture fluxes
       !----------------------------------------------------------
+ !$acc parallel loop gang vector default(present) private(psix,psix10,psit,psit2,psiq,psiq2,psiq10,dtg,yesno)
  do i=its,ite
 
     !For computing the diagnostics and fluxes (below), whether the fluxes
@@ -821,8 +855,7 @@
        ch(i)   = 0.                                                             
        chs2(i) = 0.                                                              
        cqs2(i) = 0.                                                              
-       if(present(ck)  .and. present(cd) .and. &
-         &present(cka) .and. present(cda)) then
+       if( has_ckcd ) then
            ck(i) = 0.
            cd(i) = 0.
            cka(i)= 0.
@@ -850,8 +883,8 @@
       !----------------------------------
       if(xland(i)-1.5.gt.0.)then      !water                                           
          hfx(i)=flhc(i)*(thgb(i)-th1d(i))                                
-         if ( present(isftcflx) ) then
-            if ( isftcflx.ne.0 ) then
+         if ( has_isftcflx ) then
+            if ( opt_isftcflx.ne.0 ) then
                ! ahw: add dissipative heating term
                hfx(i)=hfx(i)+rho1d(i)*ustm(i)*ustm(i)*wspdi(i)
             endif
@@ -876,8 +909,7 @@
       cqs2(i)=ust(i)*karman/psiq2
       chs2(i)=ust(i)*karman/psit2
 
-      if(present(ck)  .and. present(cd) .and. &
-        &present(cka) .and. present(cda)) then
+      if( has_ckcd ) then
          ck(i)=(karman/psix10)*(karman/psiq10)
          cd(i)=(karman/psix10)*(karman/psix10)
          cka(i)=(karman/psix)*(karman/psiq)
@@ -934,6 +966,7 @@
    q2(i)= max(q2(i), min(qsfcmr(i), qv1d(i)))
    q2(i)= min(q2(i), 1.05*qv1d(i))
 
+#ifndef _OPENACC
    if ( debug_code ) then
       yesno = 0
       if (hfx(i) > 1200. .or. hfx(i) < -700.)then
@@ -987,8 +1020,11 @@
         write(*,*)"============================================="
       endif
    endif
+#endif
 
  enddo !end i-loop
+
+ !$acc end data
 
  errmsg = ' '
  errflg = 0
@@ -1006,6 +1042,7 @@
 !           to work with the Noah LSM and may be specific for that
 !           LSM only. Tests with RUC LSM showed no improvements.
  implicit none
+ !$acc routine seq
 !=================================================================================================================
 
 !--- input arguments:
@@ -1080,6 +1117,7 @@
 !this is an update version from Davis et al. 2008, which
 !corrects a small-bias in Z_0 (AHW real-time 2012).
  implicit none
+ !$acc routine seq
 !=================================================================================================================
 
 !--- input arguments:
@@ -1113,6 +1151,7 @@
 !this formulation for roughness length was designed account for
 !wave steepness.
  implicit none
+ !$acc routine seq
 !=================================================================================================================
 
 !--- input arguments:
@@ -1147,6 +1186,7 @@
 !The Charnock parameter CZC is varied from .011 to .018
 !between 10-m wsp = 10 and 18.
  implicit none
+ !$acc routine seq
 !=================================================================================================================
 
 !--- input arguments:
@@ -1180,6 +1220,7 @@
 !11 Nov 2021: Note that this was finally fixed according to the
 !             Edson et al (2014) corrigendum, where "m" was corrected.
  implicit none
+ !$acc routine seq
 !=================================================================================================================
 
 !--- input arguments:
@@ -1216,6 +1257,7 @@
 !data. The formula for land uses a constant ratio (Z_0/7.4) taken
 !from Garratt (1992).
  implicit none
+ !$acc routine seq
 !=================================================================================================================
 
 !--- input arguments:
@@ -1261,6 +1303,7 @@
 !
 !This is for use over water only.
  implicit none
+ !$acc routine seq
 !=================================================================================================================
 
 !--- input arguments:
@@ -1309,6 +1352,7 @@
 ![Fairall et al. (2014? coming soon, not yet published as of July 2014)].
 !This is for use over water only.
  implicit none
+ !$acc routine seq
 !=================================================================================================================
 
 !--- input arguments:
@@ -1361,6 +1405,7 @@
 !
 !This should only be used over land!
  implicit none
+ !$acc routine seq
 !=================================================================================================================
 
 !--- input arguments:
@@ -1406,6 +1451,7 @@
 !
 ! This should only be used over snow/ice!
  implicit none
+ !$acc routine seq
 !=================================================================================================================
 
 !--- input arguments:
@@ -1723,6 +1769,7 @@
 !the z/l from hogstrom (1996) for unstable conditions and beljaars
 !and holtslag (1991) for stable conditions.
  implicit none
+ !$acc routine seq
 !=================================================================================================================
 
 !--- input arguments:
@@ -1893,6 +1940,7 @@
 !=================================================================================================================
  real(kind=kind_phys) function zolrib(ri,za,z0,zt,logz0,logzt,zol1,psi_opt)
  implicit none
+ !$acc routine seq
 !this iterative algorithm to compute z/L from bulk-Ri
 !=================================================================================================================
 
@@ -2001,6 +2049,8 @@
     enddo
  endif
 
+ !$acc update device(psim_stab,psim_unstab,psih_stab,psih_unstab)
+
  end subroutine psi_init
 
 !=================================================================================================================
@@ -2008,6 +2058,7 @@
 !=================================================================================================================
  real(kind=kind_phys) function psim_stable_full(zolf)
  implicit none
+ !$acc routine seq
 
  real(kind=kind_phys),intent(in):: zolf
 
@@ -2018,6 +2069,7 @@
 !=================================================================================================================
  real(kind=kind_phys) function psih_stable_full(zolf)
  implicit none
+ !$acc routine seq
 
  real(kind=kind_phys),intent(in):: zolf
 
@@ -2028,6 +2080,7 @@
 !=================================================================================================================
  real(kind=kind_phys) function psim_unstable_full(zolf)
  implicit none
+ !$acc routine seq
 
  real(kind=kind_phys),intent(in):: zolf
  real(kind=kind_phys):: x,ym,psimc,psimk
@@ -2045,6 +2098,7 @@
 !=================================================================================================================
  real(kind=kind_phys) function psih_unstable_full(zolf)
  implicit none
+ !$acc routine seq
 
  real(kind=kind_phys),intent(in):: zolf
  real(kind=kind_phys):: y,yh,psihc,psihk
@@ -2065,6 +2119,7 @@
 !=================================================================================================================
  real(kind=kind_phys) function psim_stable_full_gfs(zolf)
  implicit none
+ !$acc routine seq
 
  real(kind=kind_phys),intent(in):: zolf
  real(kind=kind_phys):: aa
@@ -2078,6 +2133,7 @@
 !=================================================================================================================
  real(kind=kind_phys) function psih_stable_full_gfs(zolf)
  implicit none
+ !$acc routine seq
 
  real(kind=kind_phys):: zolf
  real(kind=kind_phys):: bb
@@ -2091,6 +2147,7 @@
 !=================================================================================================================
  real(kind=kind_phys) function psim_unstable_full_gfs(zolf)
  implicit none
+ !$acc routine seq
 
  real(kind=kind_phys),intent(in):: zolf
  real(kind=kind_phys):: hl1,tem1
@@ -2111,6 +2168,7 @@
 !=================================================================================================================
  real(kind=kind_phys) function psih_unstable_full_gfs(zolf)
  implicit none
+ !$acc routine seq
 
  real(kind=kind_phys),intent(in):: zolf
  real(kind=kind_phys):: hl1,tem1
@@ -2134,6 +2192,7 @@
 !=================================================================================================================
  real(kind=kind_phys) function psim_stable(zolf,psi_opt)
  implicit none
+ !$acc routine seq
 
  integer,intent(in):: psi_opt
  integer:: nzol
@@ -2159,6 +2218,7 @@
 !=================================================================================================================
  real(kind=kind_phys) function psih_stable(zolf,psi_opt)
  implicit none
+ !$acc routine seq
 
  integer,intent(in):: psi_opt
  integer:: nzol
@@ -2184,6 +2244,7 @@
 !=================================================================================================================
  real(kind=kind_phys) function psim_unstable(zolf,psi_opt)
  implicit none
+ !$acc routine seq
 
  integer,intent(in):: psi_opt
  integer:: nzol
@@ -2209,6 +2270,7 @@
 !=================================================================================================================
  real(kind=kind_phys) function psih_unstable(zolf,psi_opt)
  implicit none
+ !$acc routine seq
 
  integer,intent(in):: psi_opt
  integer:: nzol
