@@ -44,6 +44,10 @@
  real(kind=kind_phys):: xlscp
  real(kind=kind_phys):: xlvcp
 
+!--- device copies of the constants above (bl_mynn_init sets them, then updates the device):
+ !$acc declare create(cp,cpv,cice,cliq,ep_1,ep_2,grav,karman,p1000mb,rcp,r_d,r_v,rvovrd, &
+ !$acc                svp1,svp2,svp3,svpt0,xlf,xlv,xls,ep_3,gtr,p608,t0c,tv0,xlscp,xlvcp)
+
 !real(kind=kind_phys):: ev
 !real(kind=kind_phys):: rk
 !real(kind=kind_phys):: svp11
@@ -70,6 +74,633 @@
  real(kind=kind_phys),parameter:: cphm_unst = 16.0
 
  end module bl_mynn_common
+!=================================================================================================================
+ module bl_mynn_workspace
+!--- persistent work arrays of the MYNN column routines, (levels[, plumes][, nchem], column):
+!    formerly automatic arrays of bl_mynn_run, mym_initialize, mym_length, mym_turbulence,
+!    mym_predict, mym_condensation, mynn_tendencies, dmp_mf and tridiag2. Column jcol of
+!    bl_mynn_run's column loop uses slice jcol. Allocated (and created on the device) by
+!    bl_mynn_ws_ensure on first use, reallocated only for other levels or more columns.
+ use ccpp_kind_types,only: kind_phys
+ implicit none
+ save
+ private
+ public:: bl_mynn_ws_ensure
+ public:: ws_mf_edmf_th
+ public:: ws_mf_s_aw2,ws_mf_upw,ws_mf_upthl,ws_mf_upqt,ws_mf_upqc,ws_mf_upqv
+ public:: ws_mf_upa,ws_mf_upu,ws_mf_upv,ws_mf_upthv,ws_mf_upqke,ws_mf_upqnc
+ public:: ws_mf_upqni,ws_mf_upqnwfa,ws_mf_upqnifa,ws_mf_upqnbca,ws_mf_ent,ws_mf_entf
+ public:: ws_mf_enti,ws_mf_chemn,ws_mf_upchem,ws_mf_edmf_chem,ws_mf_exneri,ws_mf_dzi
+ public:: ws_mf_rhoz,ws_mf_envm_a,ws_mf_envm_w,ws_mf_envm_thl,ws_mf_envm_sqv,ws_mf_envm_sqc
+ public:: ws_mf_envm_u,ws_mf_envm_v,ws_mf_envi_a,ws_mf_envi_w,ws_td2_cp,ws_td2_dp
+ public:: ws_tnd_dtz,ws_tnd_dfhc,ws_tnd_dfmc,ws_tnd_delp,ws_tnd_sqv2,ws_tnd_sqc2
+ public:: ws_tnd_sqi2,ws_tnd_sqs2,ws_tnd_sqw2,ws_tnd_qni2,ws_tnd_qnc2,ws_tnd_qnwfa2
+ public:: ws_tnd_qnifa2,ws_tnd_qnbca2,ws_tnd_ozone2,ws_tnd_zfac,ws_tnd_plumekh,ws_tnd_rhoinv
+ public:: ws_tnd_a,ws_tnd_b,ws_tnd_c,ws_tnd_d,ws_tnd_x,ws_tnd_rhoz
+ public:: ws_tnd_khdz,ws_tnd_kmdz,ws_cnd_alp,ws_cnd_a,ws_cnd_bet,ws_cnd_b
+ public:: ws_cnd_ql,ws_cnd_q1,ws_cnd_rh,ws_prd_tke_up,ws_prd_dzinv,ws_prd_qkw
+ public:: ws_prd_bp,ws_prd_rp,ws_prd_df3q,ws_prd_dtz,ws_prd_a,ws_prd_b
+ public:: ws_prd_c,ws_prd_d,ws_prd_x,ws_prd_rhoinv,ws_prd_rhoz,ws_prd_kqdz
+ public:: ws_prd_kmdz,ws_trb_qkw,ws_trb_dtl,ws_trb_dqw,ws_trb_dtv,ws_trb_gm
+ public:: ws_trb_gh,ws_len_qtke,ws_len_elblmin,ws_len_elblavg,ws_len_thetaw,ws_ini_ql
+ public:: ws_ini_pdk,ws_ini_pdt,ws_ini_pdq,ws_ini_pdc,ws_ini_dtl,ws_ini_dqw
+ public:: ws_ini_dtv,ws_ini_gm,ws_ini_gh,ws_ini_qkw,ws_ini_vt,ws_ini_vq
+ public:: ws_run_cldfra_bl1_old,ws_run_qc_bl1_old,ws_run_qi_bl1_old,ws_run_qv1,ws_run_qc1,ws_run_qi1
+ public:: ws_run_qs1,ws_run_det_sqc,ws_run_det_u,ws_run_det_v,ws_run_sub_u,ws_run_sub_v
+ public:: ws_run_pdc,ws_run_pdk,ws_run_pdq,ws_run_pdt,ws_run_sgm,ws_run_sqw
+ public:: ws_run_thetav,ws_run_thl,ws_run_vq,ws_run_vt,ws_run_kzero,ws_run_dfh
+ public:: ws_run_dfm,ws_run_dfq,ws_run_qcd,ws_run_tcd,ws_run_diss_heat,ws_run_rstoch_col
+ public:: ws_run_zw,ws_run_s_aw1,ws_run_s_awthl1,ws_run_s_awqt1,ws_run_s_awqv1,ws_run_s_awqc1
+ public:: ws_run_s_awu1,ws_run_s_awv1,ws_run_s_awqke1,ws_run_s_awqnc1,ws_run_s_awqni1,ws_run_s_awqnwfa1
+ public:: ws_run_s_awqnifa1,ws_run_s_awqnbca1,ws_run_sd_aw1,ws_run_sd_awthl1,ws_run_sd_awqt1,ws_run_sd_awqv1
+ public:: ws_run_sd_awqc1,ws_run_sd_awu1,ws_run_sd_awv1,ws_run_sd_awqke1,ws_run_khtopdown,ws_run_zfac
+ public:: ws_run_wscalek2,ws_run_zfacent,ws_run_tkeprodtd,ws_run_dz1,ws_run_u1,ws_run_v1
+ public:: ws_run_th1,ws_run_tk1,ws_run_p1,ws_run_ex1,ws_run_rho1,ws_run_qnc1
+ public:: ws_run_qni1,ws_run_qnifa1,ws_run_qnwfa1,ws_run_qnbca1,ws_run_qozone1,ws_run_rthraten1
+ public:: ws_run_sqv1,ws_run_sqc1,ws_run_sqi1,ws_run_sqs1,ws_run_w1,ws_run_cldfra_bl1
+ public:: ws_run_qc_bl1,ws_run_qi_bl1,ws_run_el_pbl1,ws_run_qke1,ws_run_qke_adv1,ws_run_cov1
+ public:: ws_run_qsq1,ws_run_tsq1,ws_run_sh1,ws_run_sm1,ws_run_du1,ws_run_dv1
+ public:: ws_run_dth1,ws_run_dqv1,ws_run_dqc1,ws_run_dqi1,ws_run_dqs1,ws_run_dqnc1
+ public:: ws_run_dqni1,ws_run_dqnifa1,ws_run_dqnwfa1,ws_run_dqnbca1,ws_run_dqozone1,ws_run_edmf_a1
+ public:: ws_run_edmf_w1,ws_run_edmf_qt1,ws_run_edmf_thl1,ws_run_edmf_ent1,ws_run_edmf_qc1,ws_run_sub_thl1
+ public:: ws_run_sub_sqv1,ws_run_det_thl1,ws_run_det_sqv1,ws_run_edmf_a_dd1,ws_run_edmf_w_dd1,ws_run_edmf_qt_dd1
+ public:: ws_run_edmf_thl_dd1,ws_run_edmf_ent_dd1,ws_run_edmf_qc_dd1,ws_run_exch_h1,ws_run_exch_m1,ws_run_dqke1
+ public:: ws_run_qwt1,ws_run_qshear1,ws_run_qbuoy1,ws_run_qdiss1,ws_run_vd1,ws_run_chem1
+ public:: ws_run_s_awchem1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_mf_edmf_th
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_mf_s_aw2
+ real(kind=kind_phys),allocatable,dimension(:,:,:):: ws_mf_upw
+ real(kind=kind_phys),allocatable,dimension(:,:,:):: ws_mf_upthl
+ real(kind=kind_phys),allocatable,dimension(:,:,:):: ws_mf_upqt
+ real(kind=kind_phys),allocatable,dimension(:,:,:):: ws_mf_upqc
+ real(kind=kind_phys),allocatable,dimension(:,:,:):: ws_mf_upqv
+ real(kind=kind_phys),allocatable,dimension(:,:,:):: ws_mf_upa
+ real(kind=kind_phys),allocatable,dimension(:,:,:):: ws_mf_upu
+ real(kind=kind_phys),allocatable,dimension(:,:,:):: ws_mf_upv
+ real(kind=kind_phys),allocatable,dimension(:,:,:):: ws_mf_upthv
+ real(kind=kind_phys),allocatable,dimension(:,:,:):: ws_mf_upqke
+ real(kind=kind_phys),allocatable,dimension(:,:,:):: ws_mf_upqnc
+ real(kind=kind_phys),allocatable,dimension(:,:,:):: ws_mf_upqni
+ real(kind=kind_phys),allocatable,dimension(:,:,:):: ws_mf_upqnwfa
+ real(kind=kind_phys),allocatable,dimension(:,:,:):: ws_mf_upqnifa
+ real(kind=kind_phys),allocatable,dimension(:,:,:):: ws_mf_upqnbca
+ real(kind=kind_phys),allocatable,dimension(:,:,:):: ws_mf_ent
+ real(kind=kind_phys),allocatable,dimension(:,:,:):: ws_mf_entf
+ integer,allocatable,dimension(:,:,:):: ws_mf_enti
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_mf_chemn
+ real(kind=kind_phys),allocatable,dimension(:,:,:,:):: ws_mf_upchem
+ real(kind=kind_phys),allocatable,dimension(:,:,:):: ws_mf_edmf_chem
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_mf_exneri
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_mf_dzi
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_mf_rhoz
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_mf_envm_a
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_mf_envm_w
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_mf_envm_thl
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_mf_envm_sqv
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_mf_envm_sqc
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_mf_envm_u
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_mf_envm_v
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_mf_envi_a
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_mf_envi_w
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_td2_cp
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_td2_dp
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_tnd_dtz
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_tnd_dfhc
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_tnd_dfmc
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_tnd_delp
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_tnd_sqv2
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_tnd_sqc2
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_tnd_sqi2
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_tnd_sqs2
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_tnd_sqw2
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_tnd_qni2
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_tnd_qnc2
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_tnd_qnwfa2
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_tnd_qnifa2
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_tnd_qnbca2
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_tnd_ozone2
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_tnd_zfac
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_tnd_plumekh
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_tnd_rhoinv
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_tnd_a
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_tnd_b
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_tnd_c
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_tnd_d
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_tnd_x
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_tnd_rhoz
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_tnd_khdz
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_tnd_kmdz
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_cnd_alp
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_cnd_a
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_cnd_bet
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_cnd_b
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_cnd_ql
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_cnd_q1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_cnd_rh
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_prd_tke_up
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_prd_dzinv
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_prd_qkw
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_prd_bp
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_prd_rp
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_prd_df3q
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_prd_dtz
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_prd_a
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_prd_b
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_prd_c
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_prd_d
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_prd_x
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_prd_rhoinv
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_prd_rhoz
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_prd_kqdz
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_prd_kmdz
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_trb_qkw
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_trb_dtl
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_trb_dqw
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_trb_dtv
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_trb_gm
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_trb_gh
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_len_qtke
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_len_elblmin
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_len_elblavg
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_len_thetaw
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_ini_ql
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_ini_pdk
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_ini_pdt
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_ini_pdq
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_ini_pdc
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_ini_dtl
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_ini_dqw
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_ini_dtv
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_ini_gm
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_ini_gh
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_ini_qkw
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_ini_vt
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_ini_vq
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_cldfra_bl1_old
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_qc_bl1_old
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_qi_bl1_old
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_qv1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_qc1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_qi1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_qs1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_det_sqc
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_det_u
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_det_v
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_sub_u
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_sub_v
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_pdc
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_pdk
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_pdq
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_pdt
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_sgm
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_sqw
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_thetav
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_thl
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_vq
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_vt
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_kzero
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_dfh
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_dfm
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_dfq
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_qcd
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_tcd
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_diss_heat
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_rstoch_col
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_zw
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_s_aw1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_s_awthl1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_s_awqt1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_s_awqv1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_s_awqc1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_s_awu1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_s_awv1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_s_awqke1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_s_awqnc1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_s_awqni1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_s_awqnwfa1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_s_awqnifa1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_s_awqnbca1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_sd_aw1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_sd_awthl1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_sd_awqt1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_sd_awqv1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_sd_awqc1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_sd_awu1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_sd_awv1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_sd_awqke1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_khtopdown
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_zfac
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_wscalek2
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_zfacent
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_tkeprodtd
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_dz1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_u1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_v1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_th1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_tk1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_p1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_ex1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_rho1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_qnc1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_qni1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_qnifa1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_qnwfa1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_qnbca1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_qozone1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_rthraten1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_sqv1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_sqc1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_sqi1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_sqs1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_w1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_cldfra_bl1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_qc_bl1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_qi_bl1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_el_pbl1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_qke1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_qke_adv1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_cov1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_qsq1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_tsq1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_sh1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_sm1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_du1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_dv1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_dth1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_dqv1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_dqc1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_dqi1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_dqs1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_dqnc1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_dqni1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_dqnifa1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_dqnwfa1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_dqnbca1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_dqozone1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_edmf_a1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_edmf_w1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_edmf_qt1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_edmf_thl1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_edmf_ent1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_edmf_qc1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_sub_thl1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_sub_sqv1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_det_thl1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_det_sqv1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_edmf_a_dd1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_edmf_w_dd1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_edmf_qt_dd1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_edmf_thl_dd1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_edmf_ent_dd1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_edmf_qc_dd1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_exch_h1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_exch_m1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_dqke1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_qwt1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_qshear1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_qbuoy1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_qdiss1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_vd1
+ real(kind=kind_phys),allocatable,dimension(:,:,:):: ws_run_chem1
+ real(kind=kind_phys),allocatable,dimension(:,:,:):: ws_run_s_awchem1
+ !$acc declare create(ws_mf_edmf_th,ws_mf_s_aw2,ws_mf_upw,ws_mf_upthl,ws_mf_upqt)
+ !$acc declare create(ws_mf_upqc,ws_mf_upqv,ws_mf_upa,ws_mf_upu,ws_mf_upv)
+ !$acc declare create(ws_mf_upthv,ws_mf_upqke,ws_mf_upqnc,ws_mf_upqni,ws_mf_upqnwfa)
+ !$acc declare create(ws_mf_upqnifa,ws_mf_upqnbca,ws_mf_ent,ws_mf_entf,ws_mf_enti)
+ !$acc declare create(ws_mf_chemn,ws_mf_upchem,ws_mf_edmf_chem,ws_mf_exneri,ws_mf_dzi)
+ !$acc declare create(ws_mf_rhoz,ws_mf_envm_a,ws_mf_envm_w,ws_mf_envm_thl,ws_mf_envm_sqv)
+ !$acc declare create(ws_mf_envm_sqc,ws_mf_envm_u,ws_mf_envm_v,ws_mf_envi_a,ws_mf_envi_w)
+ !$acc declare create(ws_td2_cp,ws_td2_dp,ws_tnd_dtz,ws_tnd_dfhc,ws_tnd_dfmc)
+ !$acc declare create(ws_tnd_delp,ws_tnd_sqv2,ws_tnd_sqc2,ws_tnd_sqi2,ws_tnd_sqs2)
+ !$acc declare create(ws_tnd_sqw2,ws_tnd_qni2,ws_tnd_qnc2,ws_tnd_qnwfa2,ws_tnd_qnifa2)
+ !$acc declare create(ws_tnd_qnbca2,ws_tnd_ozone2,ws_tnd_zfac,ws_tnd_plumekh,ws_tnd_rhoinv)
+ !$acc declare create(ws_tnd_a,ws_tnd_b,ws_tnd_c,ws_tnd_d,ws_tnd_x)
+ !$acc declare create(ws_tnd_rhoz,ws_tnd_khdz,ws_tnd_kmdz,ws_cnd_alp,ws_cnd_a)
+ !$acc declare create(ws_cnd_bet,ws_cnd_b,ws_cnd_ql,ws_cnd_q1,ws_cnd_rh)
+ !$acc declare create(ws_prd_tke_up,ws_prd_dzinv,ws_prd_qkw,ws_prd_bp,ws_prd_rp)
+ !$acc declare create(ws_prd_df3q,ws_prd_dtz,ws_prd_a,ws_prd_b,ws_prd_c)
+ !$acc declare create(ws_prd_d,ws_prd_x,ws_prd_rhoinv,ws_prd_rhoz,ws_prd_kqdz)
+ !$acc declare create(ws_prd_kmdz,ws_trb_qkw,ws_trb_dtl,ws_trb_dqw,ws_trb_dtv)
+ !$acc declare create(ws_trb_gm,ws_trb_gh,ws_len_qtke,ws_len_elblmin,ws_len_elblavg)
+ !$acc declare create(ws_len_thetaw,ws_ini_ql,ws_ini_pdk,ws_ini_pdt,ws_ini_pdq)
+ !$acc declare create(ws_ini_pdc,ws_ini_dtl,ws_ini_dqw,ws_ini_dtv,ws_ini_gm)
+ !$acc declare create(ws_ini_gh,ws_ini_qkw,ws_ini_vt,ws_ini_vq,ws_run_cldfra_bl1_old)
+ !$acc declare create(ws_run_qc_bl1_old,ws_run_qi_bl1_old,ws_run_qv1,ws_run_qc1,ws_run_qi1)
+ !$acc declare create(ws_run_qs1,ws_run_det_sqc,ws_run_det_u,ws_run_det_v,ws_run_sub_u)
+ !$acc declare create(ws_run_sub_v,ws_run_pdc,ws_run_pdk,ws_run_pdq,ws_run_pdt)
+ !$acc declare create(ws_run_sgm,ws_run_sqw,ws_run_thetav,ws_run_thl,ws_run_vq)
+ !$acc declare create(ws_run_vt,ws_run_kzero,ws_run_dfh,ws_run_dfm,ws_run_dfq)
+ !$acc declare create(ws_run_qcd,ws_run_tcd,ws_run_diss_heat,ws_run_rstoch_col,ws_run_zw)
+ !$acc declare create(ws_run_s_aw1,ws_run_s_awthl1,ws_run_s_awqt1,ws_run_s_awqv1,ws_run_s_awqc1)
+ !$acc declare create(ws_run_s_awu1,ws_run_s_awv1,ws_run_s_awqke1,ws_run_s_awqnc1,ws_run_s_awqni1)
+ !$acc declare create(ws_run_s_awqnwfa1,ws_run_s_awqnifa1,ws_run_s_awqnbca1,ws_run_sd_aw1,ws_run_sd_awthl1)
+ !$acc declare create(ws_run_sd_awqt1,ws_run_sd_awqv1,ws_run_sd_awqc1,ws_run_sd_awu1,ws_run_sd_awv1)
+ !$acc declare create(ws_run_sd_awqke1,ws_run_khtopdown,ws_run_zfac,ws_run_wscalek2,ws_run_zfacent)
+ !$acc declare create(ws_run_tkeprodtd,ws_run_dz1,ws_run_u1,ws_run_v1,ws_run_th1)
+ !$acc declare create(ws_run_tk1,ws_run_p1,ws_run_ex1,ws_run_rho1,ws_run_qnc1)
+ !$acc declare create(ws_run_qni1,ws_run_qnifa1,ws_run_qnwfa1,ws_run_qnbca1,ws_run_qozone1)
+ !$acc declare create(ws_run_rthraten1,ws_run_sqv1,ws_run_sqc1,ws_run_sqi1,ws_run_sqs1)
+ !$acc declare create(ws_run_w1,ws_run_cldfra_bl1,ws_run_qc_bl1,ws_run_qi_bl1,ws_run_el_pbl1)
+ !$acc declare create(ws_run_qke1,ws_run_qke_adv1,ws_run_cov1,ws_run_qsq1,ws_run_tsq1)
+ !$acc declare create(ws_run_sh1,ws_run_sm1,ws_run_du1,ws_run_dv1,ws_run_dth1)
+ !$acc declare create(ws_run_dqv1,ws_run_dqc1,ws_run_dqi1,ws_run_dqs1,ws_run_dqnc1)
+ !$acc declare create(ws_run_dqni1,ws_run_dqnifa1,ws_run_dqnwfa1,ws_run_dqnbca1,ws_run_dqozone1)
+ !$acc declare create(ws_run_edmf_a1,ws_run_edmf_w1,ws_run_edmf_qt1,ws_run_edmf_thl1,ws_run_edmf_ent1)
+ !$acc declare create(ws_run_edmf_qc1,ws_run_sub_thl1,ws_run_sub_sqv1,ws_run_det_thl1,ws_run_det_sqv1)
+ !$acc declare create(ws_run_edmf_a_dd1,ws_run_edmf_w_dd1,ws_run_edmf_qt_dd1,ws_run_edmf_thl_dd1,ws_run_edmf_ent_dd1)
+ !$acc declare create(ws_run_edmf_qc_dd1,ws_run_exch_h1,ws_run_exch_m1,ws_run_dqke1,ws_run_qwt1)
+ !$acc declare create(ws_run_qshear1,ws_run_qbuoy1,ws_run_qdiss1,ws_run_vd1,ws_run_chem1)
+ !$acc declare create(ws_run_s_awchem1)
+
+ contains
+
+ subroutine bl_mynn_ws_ensure(kts,kte,kme,nchem,ndvel,ncol)
+ !! Makes sure the workspace covers levels kts:kte (kme) and ncol columns.
+ integer,intent(in):: kts,kte,kme,nchem,ndvel,ncol
+ if (allocated(ws_mf_edmf_th)) then
+    if (lbound(ws_mf_edmf_th,1) == kts .and. ubound(ws_mf_edmf_th,1) == kte .and. &
+        size(ws_mf_edmf_th,2) >= ncol .and. ubound(ws_run_w1,1) == kme) return
+    deallocate(ws_mf_edmf_th,ws_mf_s_aw2,ws_mf_upw,ws_mf_upthl,ws_mf_upqt,ws_mf_upqc)
+    deallocate(ws_mf_upqv,ws_mf_upa,ws_mf_upu,ws_mf_upv,ws_mf_upthv,ws_mf_upqke)
+    deallocate(ws_mf_upqnc,ws_mf_upqni,ws_mf_upqnwfa,ws_mf_upqnifa,ws_mf_upqnbca,ws_mf_ent)
+    deallocate(ws_mf_entf,ws_mf_enti,ws_mf_chemn,ws_mf_upchem,ws_mf_edmf_chem,ws_mf_exneri)
+    deallocate(ws_mf_dzi,ws_mf_rhoz,ws_mf_envm_a,ws_mf_envm_w,ws_mf_envm_thl,ws_mf_envm_sqv)
+    deallocate(ws_mf_envm_sqc,ws_mf_envm_u,ws_mf_envm_v,ws_mf_envi_a,ws_mf_envi_w,ws_td2_cp)
+    deallocate(ws_td2_dp,ws_tnd_dtz,ws_tnd_dfhc,ws_tnd_dfmc,ws_tnd_delp,ws_tnd_sqv2)
+    deallocate(ws_tnd_sqc2,ws_tnd_sqi2,ws_tnd_sqs2,ws_tnd_sqw2,ws_tnd_qni2,ws_tnd_qnc2)
+    deallocate(ws_tnd_qnwfa2,ws_tnd_qnifa2,ws_tnd_qnbca2,ws_tnd_ozone2,ws_tnd_zfac,ws_tnd_plumekh)
+    deallocate(ws_tnd_rhoinv,ws_tnd_a,ws_tnd_b,ws_tnd_c,ws_tnd_d,ws_tnd_x)
+    deallocate(ws_tnd_rhoz,ws_tnd_khdz,ws_tnd_kmdz,ws_cnd_alp,ws_cnd_a,ws_cnd_bet)
+    deallocate(ws_cnd_b,ws_cnd_ql,ws_cnd_q1,ws_cnd_rh,ws_prd_tke_up,ws_prd_dzinv)
+    deallocate(ws_prd_qkw,ws_prd_bp,ws_prd_rp,ws_prd_df3q,ws_prd_dtz,ws_prd_a)
+    deallocate(ws_prd_b,ws_prd_c,ws_prd_d,ws_prd_x,ws_prd_rhoinv,ws_prd_rhoz)
+    deallocate(ws_prd_kqdz,ws_prd_kmdz,ws_trb_qkw,ws_trb_dtl,ws_trb_dqw,ws_trb_dtv)
+    deallocate(ws_trb_gm,ws_trb_gh,ws_len_qtke,ws_len_elblmin,ws_len_elblavg,ws_len_thetaw)
+    deallocate(ws_ini_ql,ws_ini_pdk,ws_ini_pdt,ws_ini_pdq,ws_ini_pdc,ws_ini_dtl)
+    deallocate(ws_ini_dqw,ws_ini_dtv,ws_ini_gm,ws_ini_gh,ws_ini_qkw,ws_ini_vt)
+    deallocate(ws_ini_vq,ws_run_cldfra_bl1_old,ws_run_qc_bl1_old,ws_run_qi_bl1_old,ws_run_qv1,ws_run_qc1)
+    deallocate(ws_run_qi1,ws_run_qs1,ws_run_det_sqc,ws_run_det_u,ws_run_det_v,ws_run_sub_u)
+    deallocate(ws_run_sub_v,ws_run_pdc,ws_run_pdk,ws_run_pdq,ws_run_pdt,ws_run_sgm)
+    deallocate(ws_run_sqw,ws_run_thetav,ws_run_thl,ws_run_vq,ws_run_vt,ws_run_kzero)
+    deallocate(ws_run_dfh,ws_run_dfm,ws_run_dfq,ws_run_qcd,ws_run_tcd,ws_run_diss_heat)
+    deallocate(ws_run_rstoch_col,ws_run_zw,ws_run_s_aw1,ws_run_s_awthl1,ws_run_s_awqt1,ws_run_s_awqv1)
+    deallocate(ws_run_s_awqc1,ws_run_s_awu1,ws_run_s_awv1,ws_run_s_awqke1,ws_run_s_awqnc1,ws_run_s_awqni1)
+    deallocate(ws_run_s_awqnwfa1,ws_run_s_awqnifa1,ws_run_s_awqnbca1,ws_run_sd_aw1,ws_run_sd_awthl1,ws_run_sd_awqt1)
+    deallocate(ws_run_sd_awqv1,ws_run_sd_awqc1,ws_run_sd_awu1,ws_run_sd_awv1,ws_run_sd_awqke1,ws_run_khtopdown)
+    deallocate(ws_run_zfac,ws_run_wscalek2,ws_run_zfacent,ws_run_tkeprodtd,ws_run_dz1,ws_run_u1)
+    deallocate(ws_run_v1,ws_run_th1,ws_run_tk1,ws_run_p1,ws_run_ex1,ws_run_rho1)
+    deallocate(ws_run_qnc1,ws_run_qni1,ws_run_qnifa1,ws_run_qnwfa1,ws_run_qnbca1,ws_run_qozone1)
+    deallocate(ws_run_rthraten1,ws_run_sqv1,ws_run_sqc1,ws_run_sqi1,ws_run_sqs1,ws_run_w1)
+    deallocate(ws_run_cldfra_bl1,ws_run_qc_bl1,ws_run_qi_bl1,ws_run_el_pbl1,ws_run_qke1,ws_run_qke_adv1)
+    deallocate(ws_run_cov1,ws_run_qsq1,ws_run_tsq1,ws_run_sh1,ws_run_sm1,ws_run_du1)
+    deallocate(ws_run_dv1,ws_run_dth1,ws_run_dqv1,ws_run_dqc1,ws_run_dqi1,ws_run_dqs1)
+    deallocate(ws_run_dqnc1,ws_run_dqni1,ws_run_dqnifa1,ws_run_dqnwfa1,ws_run_dqnbca1,ws_run_dqozone1)
+    deallocate(ws_run_edmf_a1,ws_run_edmf_w1,ws_run_edmf_qt1,ws_run_edmf_thl1,ws_run_edmf_ent1,ws_run_edmf_qc1)
+    deallocate(ws_run_sub_thl1,ws_run_sub_sqv1,ws_run_det_thl1,ws_run_det_sqv1,ws_run_edmf_a_dd1,ws_run_edmf_w_dd1)
+    deallocate(ws_run_edmf_qt_dd1,ws_run_edmf_thl_dd1,ws_run_edmf_ent_dd1,ws_run_edmf_qc_dd1,ws_run_exch_h1,ws_run_exch_m1)
+    deallocate(ws_run_dqke1,ws_run_qwt1,ws_run_qshear1,ws_run_qbuoy1,ws_run_qdiss1,ws_run_vd1)
+    deallocate(ws_run_chem1,ws_run_s_awchem1)
+ endif
+ allocate(ws_mf_edmf_th(kts:kte,ncol))
+ allocate(ws_mf_s_aw2(kts:kte+1,ncol))
+ allocate(ws_mf_upw(kts:kte+1,1:8,ncol))
+ allocate(ws_mf_upthl(kts:kte+1,1:8,ncol))
+ allocate(ws_mf_upqt(kts:kte+1,1:8,ncol))
+ allocate(ws_mf_upqc(kts:kte+1,1:8,ncol))
+ allocate(ws_mf_upqv(kts:kte+1,1:8,ncol))
+ allocate(ws_mf_upa(kts:kte+1,1:8,ncol))
+ allocate(ws_mf_upu(kts:kte+1,1:8,ncol))
+ allocate(ws_mf_upv(kts:kte+1,1:8,ncol))
+ allocate(ws_mf_upthv(kts:kte+1,1:8,ncol))
+ allocate(ws_mf_upqke(kts:kte+1,1:8,ncol))
+ allocate(ws_mf_upqnc(kts:kte+1,1:8,ncol))
+ allocate(ws_mf_upqni(kts:kte+1,1:8,ncol))
+ allocate(ws_mf_upqnwfa(kts:kte+1,1:8,ncol))
+ allocate(ws_mf_upqnifa(kts:kte+1,1:8,ncol))
+ allocate(ws_mf_upqnbca(kts:kte+1,1:8,ncol))
+ allocate(ws_mf_ent(kts:kte,1:8,ncol))
+ allocate(ws_mf_entf(kts:kte,1:8,ncol))
+ allocate(ws_mf_enti(kts:kte,1:8,ncol))
+ allocate(ws_mf_chemn(1:nchem,ncol))
+ allocate(ws_mf_upchem(kts:kte+1,1:8,1:nchem,ncol))
+ allocate(ws_mf_edmf_chem(kts:kte+1,1:nchem,ncol))
+ allocate(ws_mf_exneri(kts:kte,ncol))
+ allocate(ws_mf_dzi(kts:kte,ncol))
+ allocate(ws_mf_rhoz(kts:kte,ncol))
+ allocate(ws_mf_envm_a(kts:kte,ncol))
+ allocate(ws_mf_envm_w(kts:kte,ncol))
+ allocate(ws_mf_envm_thl(kts:kte,ncol))
+ allocate(ws_mf_envm_sqv(kts:kte,ncol))
+ allocate(ws_mf_envm_sqc(kts:kte,ncol))
+ allocate(ws_mf_envm_u(kts:kte,ncol))
+ allocate(ws_mf_envm_v(kts:kte,ncol))
+ allocate(ws_mf_envi_a(kts:kte+1,ncol))
+ allocate(ws_mf_envi_w(kts:kte+1,ncol))
+ allocate(ws_td2_cp(1:kte,ncol))
+ allocate(ws_td2_dp(1:kte,ncol))
+ allocate(ws_tnd_dtz(kts:kte,ncol))
+ allocate(ws_tnd_dfhc(kts:kte,ncol))
+ allocate(ws_tnd_dfmc(kts:kte,ncol))
+ allocate(ws_tnd_delp(kts:kte,ncol))
+ allocate(ws_tnd_sqv2(kts:kte,ncol))
+ allocate(ws_tnd_sqc2(kts:kte,ncol))
+ allocate(ws_tnd_sqi2(kts:kte,ncol))
+ allocate(ws_tnd_sqs2(kts:kte,ncol))
+ allocate(ws_tnd_sqw2(kts:kte,ncol))
+ allocate(ws_tnd_qni2(kts:kte,ncol))
+ allocate(ws_tnd_qnc2(kts:kte,ncol))
+ allocate(ws_tnd_qnwfa2(kts:kte,ncol))
+ allocate(ws_tnd_qnifa2(kts:kte,ncol))
+ allocate(ws_tnd_qnbca2(kts:kte,ncol))
+ allocate(ws_tnd_ozone2(kts:kte,ncol))
+ allocate(ws_tnd_zfac(kts:kte,ncol))
+ allocate(ws_tnd_plumekh(kts:kte,ncol))
+ allocate(ws_tnd_rhoinv(kts:kte,ncol))
+ allocate(ws_tnd_a(kts:kte,ncol))
+ allocate(ws_tnd_b(kts:kte,ncol))
+ allocate(ws_tnd_c(kts:kte,ncol))
+ allocate(ws_tnd_d(kts:kte,ncol))
+ allocate(ws_tnd_x(kts:kte,ncol))
+ allocate(ws_tnd_rhoz(kts:kte+1,ncol))
+ allocate(ws_tnd_khdz(kts:kte+1,ncol))
+ allocate(ws_tnd_kmdz(kts:kte+1,ncol))
+ allocate(ws_cnd_alp(kts:kte,ncol))
+ allocate(ws_cnd_a(kts:kte,ncol))
+ allocate(ws_cnd_bet(kts:kte,ncol))
+ allocate(ws_cnd_b(kts:kte,ncol))
+ allocate(ws_cnd_ql(kts:kte,ncol))
+ allocate(ws_cnd_q1(kts:kte,ncol))
+ allocate(ws_cnd_rh(kts:kte,ncol))
+ allocate(ws_prd_tke_up(kts:kte,ncol))
+ allocate(ws_prd_dzinv(kts:kte,ncol))
+ allocate(ws_prd_qkw(kts:kte,ncol))
+ allocate(ws_prd_bp(kts:kte,ncol))
+ allocate(ws_prd_rp(kts:kte,ncol))
+ allocate(ws_prd_df3q(kts:kte,ncol))
+ allocate(ws_prd_dtz(kts:kte,ncol))
+ allocate(ws_prd_a(kts:kte,ncol))
+ allocate(ws_prd_b(kts:kte,ncol))
+ allocate(ws_prd_c(kts:kte,ncol))
+ allocate(ws_prd_d(kts:kte,ncol))
+ allocate(ws_prd_x(kts:kte,ncol))
+ allocate(ws_prd_rhoinv(kts:kte,ncol))
+ allocate(ws_prd_rhoz(kts:kte+1,ncol))
+ allocate(ws_prd_kqdz(kts:kte+1,ncol))
+ allocate(ws_prd_kmdz(kts:kte+1,ncol))
+ allocate(ws_trb_qkw(kts:kte,ncol))
+ allocate(ws_trb_dtl(kts:kte,ncol))
+ allocate(ws_trb_dqw(kts:kte,ncol))
+ allocate(ws_trb_dtv(kts:kte,ncol))
+ allocate(ws_trb_gm(kts:kte,ncol))
+ allocate(ws_trb_gh(kts:kte,ncol))
+ allocate(ws_len_qtke(kts:kte,ncol))
+ allocate(ws_len_elblmin(kts:kte,ncol))
+ allocate(ws_len_elblavg(kts:kte,ncol))
+ allocate(ws_len_thetaw(kts:kte,ncol))
+ allocate(ws_ini_ql(kts:kte,ncol))
+ allocate(ws_ini_pdk(kts:kte,ncol))
+ allocate(ws_ini_pdt(kts:kte,ncol))
+ allocate(ws_ini_pdq(kts:kte,ncol))
+ allocate(ws_ini_pdc(kts:kte,ncol))
+ allocate(ws_ini_dtl(kts:kte,ncol))
+ allocate(ws_ini_dqw(kts:kte,ncol))
+ allocate(ws_ini_dtv(kts:kte,ncol))
+ allocate(ws_ini_gm(kts:kte,ncol))
+ allocate(ws_ini_gh(kts:kte,ncol))
+ allocate(ws_ini_qkw(kts:kte,ncol))
+ allocate(ws_ini_vt(kts:kte,ncol))
+ allocate(ws_ini_vq(kts:kte,ncol))
+ allocate(ws_run_cldfra_bl1_old(kts:kte,ncol))
+ allocate(ws_run_qc_bl1_old(kts:kte,ncol))
+ allocate(ws_run_qi_bl1_old(kts:kte,ncol))
+ allocate(ws_run_qv1(kts:kte,ncol))
+ allocate(ws_run_qc1(kts:kte,ncol))
+ allocate(ws_run_qi1(kts:kte,ncol))
+ allocate(ws_run_qs1(kts:kte,ncol))
+ allocate(ws_run_det_sqc(kts:kte,ncol))
+ allocate(ws_run_det_u(kts:kte,ncol))
+ allocate(ws_run_det_v(kts:kte,ncol))
+ allocate(ws_run_sub_u(kts:kte,ncol))
+ allocate(ws_run_sub_v(kts:kte,ncol))
+ allocate(ws_run_pdc(kts:kte,ncol))
+ allocate(ws_run_pdk(kts:kte,ncol))
+ allocate(ws_run_pdq(kts:kte,ncol))
+ allocate(ws_run_pdt(kts:kte,ncol))
+ allocate(ws_run_sgm(kts:kte,ncol))
+ allocate(ws_run_sqw(kts:kte,ncol))
+ allocate(ws_run_thetav(kts:kte,ncol))
+ allocate(ws_run_thl(kts:kte,ncol))
+ allocate(ws_run_vq(kts:kte,ncol))
+ allocate(ws_run_vt(kts:kte,ncol))
+ allocate(ws_run_kzero(kts:kte,ncol))
+ allocate(ws_run_dfh(kts:kte,ncol))
+ allocate(ws_run_dfm(kts:kte,ncol))
+ allocate(ws_run_dfq(kts:kte,ncol))
+ allocate(ws_run_qcd(kts:kte,ncol))
+ allocate(ws_run_tcd(kts:kte,ncol))
+ allocate(ws_run_diss_heat(kts:kte,ncol))
+ allocate(ws_run_rstoch_col(kts:kte,ncol))
+ allocate(ws_run_zw(kts:kte+1,ncol))
+ allocate(ws_run_s_aw1(kts:kte+1,ncol))
+ allocate(ws_run_s_awthl1(kts:kte+1,ncol))
+ allocate(ws_run_s_awqt1(kts:kte+1,ncol))
+ allocate(ws_run_s_awqv1(kts:kte+1,ncol))
+ allocate(ws_run_s_awqc1(kts:kte+1,ncol))
+ allocate(ws_run_s_awu1(kts:kte+1,ncol))
+ allocate(ws_run_s_awv1(kts:kte+1,ncol))
+ allocate(ws_run_s_awqke1(kts:kte+1,ncol))
+ allocate(ws_run_s_awqnc1(kts:kte+1,ncol))
+ allocate(ws_run_s_awqni1(kts:kte+1,ncol))
+ allocate(ws_run_s_awqnwfa1(kts:kte+1,ncol))
+ allocate(ws_run_s_awqnifa1(kts:kte+1,ncol))
+ allocate(ws_run_s_awqnbca1(kts:kte+1,ncol))
+ allocate(ws_run_sd_aw1(kts:kte+1,ncol))
+ allocate(ws_run_sd_awthl1(kts:kte+1,ncol))
+ allocate(ws_run_sd_awqt1(kts:kte+1,ncol))
+ allocate(ws_run_sd_awqv1(kts:kte+1,ncol))
+ allocate(ws_run_sd_awqc1(kts:kte+1,ncol))
+ allocate(ws_run_sd_awu1(kts:kte+1,ncol))
+ allocate(ws_run_sd_awv1(kts:kte+1,ncol))
+ allocate(ws_run_sd_awqke1(kts:kte+1,ncol))
+ allocate(ws_run_khtopdown(kts:kte,ncol))
+ allocate(ws_run_zfac(kts:kte,ncol))
+ allocate(ws_run_wscalek2(kts:kte,ncol))
+ allocate(ws_run_zfacent(kts:kte,ncol))
+ allocate(ws_run_tkeprodtd(kts:kte,ncol))
+ allocate(ws_run_dz1(kts:kte,ncol))
+ allocate(ws_run_u1(kts:kte,ncol))
+ allocate(ws_run_v1(kts:kte,ncol))
+ allocate(ws_run_th1(kts:kte,ncol))
+ allocate(ws_run_tk1(kts:kte,ncol))
+ allocate(ws_run_p1(kts:kte,ncol))
+ allocate(ws_run_ex1(kts:kte,ncol))
+ allocate(ws_run_rho1(kts:kte,ncol))
+ allocate(ws_run_qnc1(kts:kte,ncol))
+ allocate(ws_run_qni1(kts:kte,ncol))
+ allocate(ws_run_qnifa1(kts:kte,ncol))
+ allocate(ws_run_qnwfa1(kts:kte,ncol))
+ allocate(ws_run_qnbca1(kts:kte,ncol))
+ allocate(ws_run_qozone1(kts:kte,ncol))
+ allocate(ws_run_rthraten1(kts:kte,ncol))
+ allocate(ws_run_sqv1(kts:kte,ncol))
+ allocate(ws_run_sqc1(kts:kte,ncol))
+ allocate(ws_run_sqi1(kts:kte,ncol))
+ allocate(ws_run_sqs1(kts:kte,ncol))
+ allocate(ws_run_w1(kts:kme,ncol))
+ allocate(ws_run_cldfra_bl1(kts:kte,ncol))
+ allocate(ws_run_qc_bl1(kts:kte,ncol))
+ allocate(ws_run_qi_bl1(kts:kte,ncol))
+ allocate(ws_run_el_pbl1(kts:kte,ncol))
+ allocate(ws_run_qke1(kts:kte,ncol))
+ allocate(ws_run_qke_adv1(kts:kte,ncol))
+ allocate(ws_run_cov1(kts:kte,ncol))
+ allocate(ws_run_qsq1(kts:kte,ncol))
+ allocate(ws_run_tsq1(kts:kte,ncol))
+ allocate(ws_run_sh1(kts:kte,ncol))
+ allocate(ws_run_sm1(kts:kte,ncol))
+ allocate(ws_run_du1(kts:kte,ncol))
+ allocate(ws_run_dv1(kts:kte,ncol))
+ allocate(ws_run_dth1(kts:kte,ncol))
+ allocate(ws_run_dqv1(kts:kte,ncol))
+ allocate(ws_run_dqc1(kts:kte,ncol))
+ allocate(ws_run_dqi1(kts:kte,ncol))
+ allocate(ws_run_dqs1(kts:kte,ncol))
+ allocate(ws_run_dqnc1(kts:kte,ncol))
+ allocate(ws_run_dqni1(kts:kte,ncol))
+ allocate(ws_run_dqnifa1(kts:kte,ncol))
+ allocate(ws_run_dqnwfa1(kts:kte,ncol))
+ allocate(ws_run_dqnbca1(kts:kte,ncol))
+ allocate(ws_run_dqozone1(kts:kte,ncol))
+ allocate(ws_run_edmf_a1(kts:kte,ncol))
+ allocate(ws_run_edmf_w1(kts:kte,ncol))
+ allocate(ws_run_edmf_qt1(kts:kte,ncol))
+ allocate(ws_run_edmf_thl1(kts:kte,ncol))
+ allocate(ws_run_edmf_ent1(kts:kte,ncol))
+ allocate(ws_run_edmf_qc1(kts:kte,ncol))
+ allocate(ws_run_sub_thl1(kts:kte,ncol))
+ allocate(ws_run_sub_sqv1(kts:kte,ncol))
+ allocate(ws_run_det_thl1(kts:kte,ncol))
+ allocate(ws_run_det_sqv1(kts:kte,ncol))
+ allocate(ws_run_edmf_a_dd1(kts:kte,ncol))
+ allocate(ws_run_edmf_w_dd1(kts:kte,ncol))
+ allocate(ws_run_edmf_qt_dd1(kts:kte,ncol))
+ allocate(ws_run_edmf_thl_dd1(kts:kte,ncol))
+ allocate(ws_run_edmf_ent_dd1(kts:kte,ncol))
+ allocate(ws_run_edmf_qc_dd1(kts:kte,ncol))
+ allocate(ws_run_exch_h1(kts:kte,ncol))
+ allocate(ws_run_exch_m1(kts:kte,ncol))
+ allocate(ws_run_dqke1(kts:kte,ncol))
+ allocate(ws_run_qwt1(kts:kte,ncol))
+ allocate(ws_run_qshear1(kts:kte,ncol))
+ allocate(ws_run_qbuoy1(kts:kte,ncol))
+ allocate(ws_run_qdiss1(kts:kte,ncol))
+ allocate(ws_run_vd1(1:ndvel,ncol))
+ allocate(ws_run_chem1(kts:kte,1:nchem,ncol))
+ allocate(ws_run_s_awchem1(kts:kte+1,1:nchem,ncol))
+ end subroutine bl_mynn_ws_ensure
+
+ end module bl_mynn_workspace
+
 
 !=================================================================================================================
 !>\file module_bl_mynn.F90
@@ -323,6 +954,7 @@
 ! Many of these changes are now documented in references listed above.
 !====================================================================
 MODULE bl_mynn_subroutines
+ use bl_mynn_workspace
   use ccpp_kind_types,only: kind_phys,kind_phys8
   use bl_mynn_common,only: &
          b1        , b2       ,  cice    , cliq      , cp      , &
@@ -333,7 +965,7 @@ MODULE bl_mynn_subroutines
          xlscp     , xlv      ,  xlvcp   , cphh_st   , cphm_st , &
          cphh_unst , cphm_unst
 
-  use mynn_shared,only: esat_blend,qsat_blend,xl_blend
+  use mynn_shared,only: esat_blend,qsat_blend_b,xl_blend
 
   implicit none
   private
@@ -412,6 +1044,16 @@ MODULE bl_mynn_subroutines
 
 CONTAINS
 
+!=================================================================================================================
+!> tanh(x) as 1 - 2/(exp(2x) + 1): the host and device tanh differ by 1 ulp for ~2.5% of
+!! arguments (nvhpc 25.9, -gpu=math_uniform), exp does not, so the host and GPU builds of
+!! MYNN use this form to give identical answers. MYNN uses tanh only in blending weights.
+  real(kind_phys) function tanh_mynn(x)
+    !$acc routine seq
+    real(kind_phys), intent(in) :: x
+    tanh_mynn = 1.0_kind_phys - 2.0_kind_phys / (exp(2.0_kind_phys * x) + 1.0_kind_phys)
+  end function tanh_mynn
+
 !=======================================================================
 !     SUBROUTINE  mym_initialize:
 !
@@ -481,10 +1123,12 @@ CONTAINS
        &            bl_mynn_mixlength,                        &
        &            edmf_w1,edmf_a1,                          &
        &            INITIALIZE_QKE,                           &
-       &            spp_pbl,rstoch_col)
+       &            spp_pbl,rstoch_col, jcol)
 !
 !-------------------------------------------------------------------
 
+    !$acc routine seq
+    integer, intent(in) :: jcol   ! column slice of the workspace
     integer, intent(in)           :: kts,kte
     integer, intent(in)           :: bl_mynn_mixlength
     logical, intent(in)           :: INITIALIZE_QKE
@@ -497,29 +1141,29 @@ CONTAINS
          &qw,cldfra_bl1D,edmf_w1,edmf_a1
     real(kind_phys), dimension(kts:kte),   intent(out) :: tsq,qsq,cov
     real(kind_phys), dimension(kts:kte),   intent(inout) :: el,qke
-    real(kind_phys), dimension(kts:kte) ::                       &
-         &ql,pdk,pdt,pdq,pdc,dtl,dqw,dtv,                        &
-         &gm,gh,sm,sh,qkw,vt,vq
+    real(kind_phys), dimension(kts:kte) :: sm, sh
     integer :: k,l,lmax
-    real(kind_phys):: phm,vkz,elq,elv,b1l,b2l,pmz=1.,phh=1.,     &
-         &flt=0.,fltv=0.,flq=0.,tmpq
+    real(kind_phys):: phm,vkz,elq,elv,b1l,b2l,tmpq
+    ! constants (formerly initialized locals, i.e. implicitly SAVEd variables, never assigned)
+    real(kind_phys),parameter:: pmz=1.,phh=1.,flt=0.,fltv=0.,flq=0.
     real(kind_phys), dimension(kts:kte) :: theta,thetav
     real(kind_phys), dimension(kts:kte) :: rstoch_col
     integer ::spp_pbl
 
 !> - At first ql, vt and vq are set to zero.
     DO k = kts,kte
-       ql(k) = 0.0
-       vt(k) = 0.0
-       vq(k) = 0.0
+       ws_ini_ql(k, jcol) = 0.0
+       ws_ini_vt(k, jcol) = 0.0
+       ws_ini_vq(k, jcol) = 0.0
     END DO
 !
 !> - Call mym_level2() to calculate the stability functions at level 2.
     CALL mym_level2 ( kts,kte,                      &
          &            dz,                           &
          &            u, v, thl, thetav, qw,        &
-         &            ql, vt, vq,                   &
-         &            dtl, dqw, dtv, gm, gh, sm, sh )
+         &            ws_ini_ql(:, jcol), ws_ini_vt(:, jcol), ws_ini_vq(:, jcol),                   &
+         &            ws_ini_dtl(:, jcol), ws_ini_dqw(:, jcol), ws_ini_dtv(:, jcol), ws_ini_gm(:, jcol), ws_ini_gh(:, &
+            & jcol), sm, sh )
 !
 !   **  Preliminary setting  **
 
@@ -560,22 +1204,22 @@ CONTAINS
             &            kts,kte,xland,           &
             &            dz, dx, zw,              &
             &            rmo, flt, fltv, flq,     &
-            &            vt, vq,                  &
+            &            ws_ini_vt(:, jcol), ws_ini_vq(:, jcol),                  &
             &            u, v, qke,               &
-            &            dtv,                     &
+            &            ws_ini_dtv(:, jcol),                     &
             &            el,                      &
             &            zi,theta,                &
-            &            qkw,Psig_bl,cldfra_bl1D, &
+            &            ws_ini_qkw(:, jcol),Psig_bl,cldfra_bl1D, &
             &            bl_mynn_mixlength,       &
-            &            edmf_w1,edmf_a1          )
+            &            edmf_w1,edmf_a1          , jcol)
 !
        DO k = kts+1,kte
-          elq = el(k)*qkw(k)
-          pdk(k) = elq*( sm(k)*gm(k) + &
-               &         sh(k)*gh(k) )
-          pdt(k) = elq*  sh(k)*dtl(k)**2
-          pdq(k) = elq*  sh(k)*dqw(k)**2
-          pdc(k) = elq*  sh(k)*dtl(k)*dqw(k)
+          elq = el(k)*ws_ini_qkw(k, jcol)
+          ws_ini_pdk(k, jcol) = elq*( sm(k)*ws_ini_gm(k, jcol) + &
+               &         sh(k)*ws_ini_gh(k, jcol) )
+          ws_ini_pdt(k, jcol) = elq*  sh(k)*ws_ini_dtl(k, jcol)**2
+          ws_ini_pdq(k, jcol) = elq*  sh(k)*ws_ini_dqw(k, jcol)**2
+          ws_ini_pdc(k, jcol) = elq*  sh(k)*ws_ini_dtl(k, jcol)*ws_ini_dqw(k, jcol)
        END DO
 !
 !   **  Strictly, vkz*h(i,j) -> karman*( 0.5*dz(1)*h(i,j)+z0 )  **
@@ -595,7 +1239,7 @@ CONTAINS
           b1l = b1*0.25*( el(k+1)+el(k) )
           !tmpq=MAX(b1l*( pdk(k+1)+pdk(k) ),qkemin)
           !add MIN to limit unreasonable QKE
-          tmpq=MIN(MAX(b1l*( pdk(k+1)+pdk(k) ),qkemin),125.)
+          tmpq=MIN(MAX(b1l*( ws_ini_pdk(k+1, jcol)+ws_ini_pdk(k, jcol) ),qkemin),125.)
 !          PRINT *,'tmpqqqqq',tmpq,pdk(k+1),pdk(k)
           IF (INITIALIZE_QKE)THEN
              qke(k) = tmpq**twothirds
@@ -607,9 +1251,9 @@ CONTAINS
              b2l = b2*( b1l/b1 ) / SQRT( qke(k) )
           END IF
 
-          tsq(k) = b2l*( pdt(k+1)+pdt(k) )
-          qsq(k) = b2l*( pdq(k+1)+pdq(k) )
-          cov(k) = b2l*( pdc(k+1)+pdc(k) )
+          tsq(k) = b2l*( ws_ini_pdt(k+1, jcol)+ws_ini_pdt(k, jcol) )
+          qsq(k) = b2l*( ws_ini_pdq(k+1, jcol)+ws_ini_pdq(k, jcol) )
+          cov(k) = b2l*( ws_ini_pdc(k+1, jcol)+ws_ini_pdc(k, jcol) )
        END DO
 
     END DO
@@ -682,6 +1326,7 @@ CONTAINS
 !
 !-------------------------------------------------------------------
 
+    !$acc routine seq
     integer, intent(in)   :: kts,kte
 
 #ifdef HARDCODE_VERTICAL
@@ -816,10 +1461,12 @@ CONTAINS
     &            zi, theta, qkw,               &
     &            Psig_bl, cldfra_bl1D,         &
     &            bl_mynn_mixlength,            &
-    &            edmf_w1,edmf_a1               )
+    &            edmf_w1,edmf_a1               , jcol)
     
 !-------------------------------------------------------------------
 
+    !$acc routine seq
+    integer, intent(in) :: jcol   ! column slice of the workspace
     integer, intent(in)   :: kts,kte
 
 #ifdef HARDCODE_VERTICAL
@@ -838,7 +1485,6 @@ CONTAINS
     real(kind_phys), dimension(kts:kte), intent(in)   :: dtv
     real(kind_phys):: elt,vsc
     real(kind_phys), dimension(kts:kte), intent(in) :: theta
-    real(kind_phys), dimension(kts:kte) :: qtke,elBLmin,elBLavg,thetaw
     real(kind_phys):: wt,wt2,zi2,h1,h2,hs,elBLmin0,elBLavg0,cldavg
 
     ! THE FOLLOWING CONSTANTS ARE IMPORTANT FOR REGULATING THE
@@ -949,7 +1595,7 @@ CONTAINS
            !       el(k) =      MIN(elb/( elb/elt+elb/els+1.0 ),elf)
            !       el(k) =      elb/( elb/elt+elb/els+1.0 )
 
-           wt=.5*TANH((zwk - (zi2+h1))/h2) + .5
+           wt=.5*tanh_mynn((zwk - (zi2+h1))/h2) + .5
 
            el(k) = MIN(elb/( elb/elt+elb/els+1.0 ),elf)
 
@@ -974,16 +1620,16 @@ CONTAINS
         h1=MIN(h1,600.)          ! 1/2 transition layer depth
         h2=h1/2.0                ! 1/4 transition layer depth
 
-        qtke(kts)=MAX(0.5*qke(kts), 0.01) !tke at full sigma levels
-        thetaw(kts)=theta(kts)            !theta at full-sigma levels
+        ws_len_qtke(kts, jcol)=MAX(0.5*qke(kts), 0.01) !tke at full sigma levels
+        ws_len_thetaw(kts, jcol)=theta(kts)            !theta at full-sigma levels
         qkw(kts) = SQRT(MAX(qke(kts),1.0e-10))
 
         DO k = kts+1,kte
            afk = dz(k)/( dz(k)+dz(k-1) )
            abk = 1.0 -afk
            qkw(k) = SQRT(MAX(qke(k)*abk+qke(k-1)*afk,1.0e-3))
-           qtke(k) = 0.5*(qkw(k)**2)     ! q -> TKE
-           thetaw(k)= theta(k)*abk + theta(k-1)*afk
+           ws_len_qtke(k, jcol) = 0.5*(qkw(k)**2)     ! q -> TKE
+           ws_len_thetaw(k, jcol)= theta(k)*abk + theta(k-1)*afk
         END DO
 
         elt = 1.0e-5
@@ -1012,7 +1658,8 @@ CONTAINS
         zwk1    = zw(kts+1)              !full-sigma levels
 
         ! COMPUTE BouLac mixing length
-        CALL boulac_length(kts,kte,zw,dz,qtke,thetaw,elBLmin,elBLavg)
+        CALL boulac_length(kts,kte,zw,dz,ws_len_qtke(:, jcol),ws_len_thetaw(:, jcol),ws_len_elblmin(:, jcol), &
+           & ws_len_elblavg(:, jcol))
 
         DO k = kts+1,kte
            zwk = zw(k)              !full-sigma levels
@@ -1025,7 +1672,7 @@ CONTAINS
                   &  *( 1.0 + alp3*SQRT( vsc/(bv*elt) ) )
               elb = MIN(elb, zwk)
               elf = 1.0 * qkw(k)/bv
-              elBLavg(k) = MAX(elBLavg(k), alp6*edmf_a1(k-1)*edmf_w1(k-1)/bv)
+              ws_len_elblavg(k, jcol) = MAX(ws_len_elblavg(k, jcol), alp6*edmf_a1(k-1)*edmf_w1(k-1)/bv)
            ELSE
               elb = 1.0e10
               elf = elb
@@ -1039,7 +1686,7 @@ CONTAINS
            END IF
 
            !   ** NOW BLEND THE MIXING LENGTH SCALES:
-           wt=.5*TANH((zwk - (zi2+h1))/h2) + .5
+           wt=.5*tanh_mynn((zwk - (zi2+h1))/h2) + .5
 
            !add blending to use BouLac mixing length in free atmos;
            !defined relative to the PBLH (zi) + transition layer (h1)
@@ -1049,7 +1696,7 @@ CONTAINS
            el(k) = sqrt( els**2/(1. + (els**2/elt**2)))
            el(k) = min(el(k), elb)
            el(k) = MIN (el(k), elf)
-           el(k) = el(k)*(1.-wt) + alp5*elBLavg(k)*wt
+           el(k) = el(k)*(1.-wt) + alp5*ws_len_elblavg(k, jcol)*wt
 
            ! include scale-awareness, except for original MYNN
            el(k) = el(k)*Psig_bl
@@ -1077,14 +1724,14 @@ CONTAINS
         h1=MIN(h1,600.)
         h2=h1*0.5                ! 1/4 transition layer depth
 
-        qtke(kts)=MAX(0.5*qke(kts),0.01) !tke at full sigma levels
+        ws_len_qtke(kts, jcol)=MAX(0.5*qke(kts),0.01) !tke at full sigma levels
         qkw(kts) = SQRT(MAX(qke(kts),1.0e-4))
 
         DO k = kts+1,kte
            afk = dz(k)/( dz(k)+dz(k-1) )
            abk = 1.0 -afk
            qkw(k) = SQRT(MAX(qke(k)*abk+qke(k-1)*afk,1.0e-3))
-           qtke(k) = 0.5*qkw(k)**2  ! qkw -> TKE
+           ws_len_qtke(k, jcol) = 0.5*qkw(k)**2  ! qkw -> TKE
         END DO
 
         elt = 1.0e-5
@@ -1132,9 +1779,9 @@ CONTAINS
               wstar = 1.25*(gtr*zi*MAX(vflx,1.0e-4))**onethird
               tau_cloud = MIN(MAX(ctau * wstar/grav, 30.), 150.)
               !minimize influence of surface heat flux on tau far away from the PBLH.
-              wt=.5*TANH((zwk - (zi2+h1))/h2) + .5
+              wt=.5*tanh_mynn((zwk - (zi2+h1))/h2) + .5
               tau_cloud = tau_cloud*(1.-wt) + 50.*wt
-              elf = MIN(MAX(tau_cloud*SQRT(MIN(qtke(k),40.)), &
+              elf = MIN(MAX(tau_cloud*SQRT(MIN(ws_len_qtke(k, jcol),40.)), &
                   &         alp6*edmf_a1(k)*edmf_w1(k)/bv), zwk)
 
               !IF (zwk > zi .AND. elf > 400.) THEN
@@ -1159,11 +1806,11 @@ CONTAINS
               wstar = 1.25*(gtr*zi*MAX(vflx,1.0e-4))**onethird
               tau_cloud = MIN(MAX(ctau * wstar/grav, 50.), 200.)
               !minimize influence of surface heat flux on tau far away from the PBLH.
-              wt=.5*TANH((zwk - (zi2+h1))/h2) + .5
+              wt=.5*tanh_mynn((zwk - (zi2+h1))/h2) + .5
               !tau_cloud = tau_cloud*(1.-wt) + 50.*wt
               tau_cloud = tau_cloud*(1.-wt) + MAX(100._kind_phys,dzk*0.25)*wt
 
-              elb = MIN(tau_cloud*SQRT(MIN(qtke(k),40.)), zwk)
+              elb = MIN(tau_cloud*SQRT(MIN(ws_len_qtke(k, jcol),40.)), zwk)
               !elf = elb
               elf = elb !/(1. + (elb/800.))  !bound free-atmos mixing length to < 800 m.
               elb_mf = elb
@@ -1179,7 +1826,7 @@ CONTAINS
          END IF
 
          !   ** NOW BLEND THE MIXING LENGTH SCALES:
-         wt=.5*TANH((zwk - (zi2+h1))/h2) + .5
+         wt=.5*tanh_mynn((zwk - (zi2+h1))/h2) + .5
 
          !try squared-blending
          el(k) = SQRT( els**2/(1. + (els**2/elt**2) +(els**2/elb_mf**2)))
@@ -1232,6 +1879,7 @@ CONTAINS
 !      lb2 = the average of the length up and length down
 !-------------------------------------------------------------------
 
+    !$acc routine seq
      integer, intent(in) :: k,kts,kte
      real(kind_phys), dimension(kts:kte), intent(in) :: qtke,dz,theta
      real(kind_phys), intent(out) :: lb1,lb2
@@ -1382,6 +2030,7 @@ CONTAINS
 !      lb2 = the average of the length up and length down
 !-------------------------------------------------------------------
 
+    !$acc routine seq
      integer, intent(in) :: kts,kte
      real(kind_phys), dimension(kts:kte),   intent(in) :: qtke,dz,theta
      real(kind_phys), dimension(kts:kte),   intent(out):: lb1,lb2
@@ -1592,10 +2241,12 @@ CONTAINS
     &            bl_mynn_mixlength,                           &
     &            edmf_w1,edmf_a1,                             &
     &            TKEprodTD,                                   &
-    &            spp_pbl,rstoch_col                           )
+    &            spp_pbl,rstoch_col                           , jcol)
 
 !-------------------------------------------------------------------
 
+    !$acc routine seq
+    integer, intent(in) :: jcol   ! column slice of the workspace
     integer, intent(in)   :: kts,kte
 
 #ifdef HARDCODE_VERTICAL
@@ -1622,7 +2273,7 @@ CONTAINS
     real(kind_phys):: q3sq_old,dlsq1,qWTP_old,qWTP_new
     real(kind_phys):: dudz,dvdz,dTdz,upwp,vpwp,Tpwp
 
-    real(kind_phys), dimension(kts:kte) :: qkw,dtl,dqw,dtv,gm,gh,sm,sh
+    real(kind_phys), dimension(kts:kte) :: sm, sh
 
     integer :: k
 !    real(kind_phys):: cc2,cc3,e1c,e2c,e3c,e4c,e5c
@@ -1665,7 +2316,7 @@ CONTAINS
     &            dz,                            &
     &            u, v, thl, thetav, qw,         &
     &            ql, vt, vq,                    &
-    &            dtl, dqw, dtv, gm, gh, sm, sh  )
+    &            ws_trb_dtl(:, jcol), ws_trb_dqw(:, jcol), ws_trb_dtv(:, jcol), ws_trb_gm(:, jcol), ws_trb_gh(:, jcol), sm, sh  )
 !
     CALL mym_length (                           &
     &            kts,kte,xland,                 &
@@ -1673,12 +2324,12 @@ CONTAINS
     &            rmo, flt, fltv, flq,           &
     &            vt, vq,                        &
     &            u, v, qke,                     &
-    &            dtv,                           &
+    &            ws_trb_dtv(:, jcol),                           &
     &            el,                            &
     &            zi,theta,                      &
-    &            qkw,Psig_bl,cldfra_bl1D,       &
+    &            ws_trb_qkw(:, jcol),Psig_bl,cldfra_bl1D,       &
     &            bl_mynn_mixlength,             &
-    &            edmf_w1,edmf_a1                )
+    &            edmf_w1,edmf_a1                , jcol)
 !
 
     DO k = kts+1,kte
@@ -1686,8 +2337,8 @@ CONTAINS
        afk = dz(k)/( dz(k)+dz(k-1) )
        abk = 1.0 -afk
        elsq = el (k)**2
-       q3sq = qkw(k)**2
-       q2sq = b1*elsq*( sm(k)*gm(k)+sh(k)*gh(k) )
+       q3sq = ws_trb_qkw(k, jcol)**2
+       q2sq = b1*elsq*( sm(k)*ws_trb_gm(k, jcol)+sh(k)*ws_trb_gh(k, jcol) )
 
        sh20 = MAX(sh(k), 1e-5)
        sm20 = MAX(sm(k), 1e-5)
@@ -1697,7 +2348,7 @@ CONTAINS
        duz = ( u(k)-u(k-1) )**2 +( v(k)-v(k-1) )**2
        duz =   duz                    /dzk**2
        !   **  Gradient Richardson number  **
-       ri = -gh(k)/MAX( duz, 1.0e-10 )
+       ri = -ws_trb_gh(k, jcol)/MAX( duz, 1.0e-10 )
        IF (CKmod .eq. 1) THEN
           a2fac = 1./(1. + MAX(ri,0.0))
        ELSE
@@ -1714,18 +2365,20 @@ CONTAINS
        !Prnum = MIN(0.76 + 5.0*MAX(ri,0.0), Prlimit)
 !
 !  Modified: Dec/22/2005, from here, (dlsq -> elsq)
-       gmel = gm (k)*elsq
-       ghel = gh (k)*elsq
+       gmel = ws_trb_gm(k, jcol)*elsq
+       ghel = ws_trb_gh(k, jcol)*elsq
 !  Modified: Dec/22/2005, up to here
 
        ! Level 2.0 debug prints
        IF ( debug_code ) THEN
          IF (sh(k)<0.0 .OR. sm(k)<0.0) THEN
+#ifndef _OPENACC
            print*,"MYNN; mym_turbulence 2.0; sh=",sh(k)," k=",k
-           print*," gm=",gm(k)," gh=",gh(k)," sm=",sm(k)
+           print*," gm=",ws_trb_gm(k, jcol)," gh=",ws_trb_gh(k, jcol)," sm=",sm(k)
            print*," q2sq=",q2sq," q3sq=",q3sq," q3/q2=",q3sq/q2sq
            print*," qke=",qke(k)," el=",el(k)," ri=",ri
            print*," PBLH=",zi," u=",u(k)," v=",v(k)
+#endif
          ENDIF
        ENDIF
 
@@ -1734,7 +2387,7 @@ CONTAINS
 !     new stability criteria in level 2.5 (as well as level 3) - little/no impact
 !     **  Limitation on q, instead of L/q  **
        dlsq =  elsq
-       IF ( q3sq/dlsq .LT. -gh(k) ) q3sq = -dlsq*gh(k)
+       IF ( q3sq/dlsq .LT. -ws_trb_gh(k, jcol) ) q3sq = -dlsq*ws_trb_gh(k, jcol)
 
        IF ( q3sq .LT. q2sq ) THEN
           !Apply Helfand & Labraga mod
@@ -1823,16 +2476,18 @@ CONTAINS
        IF ( debug_code ) THEN
          IF ((sh(k)<sh25min .OR. sm(k)<sm25min .OR. &
               sh(k)>sh25max .OR. sm(k)>sm25max) ) THEN
+#ifndef _OPENACC
            print*,"In mym_turbulence 2.5: k=",k
            print*," sm=",sm(k)," sh=",sh(k)
            print*," ri=",ri," Pr=",sm(k)/MAX(sh(k),1e-8)
-           print*," gm=",gm(k)," gh=",gh(k)
+           print*," gm=",ws_trb_gm(k, jcol)," gh=",ws_trb_gh(k, jcol)
            print*," q2sq=",q2sq," q3sq=",q3sq, q3sq/q2sq
            print*," qke=",qke(k)," el=",el(k)
            print*," PBLH=",zi," u=",u(k)," v=",v(k)
            print*," SMnum=",q3sq*a1*( e3-3.0*c1*e4)," SMdenom=",eden
            print*," SHnum=",q3sq*(a2*a2fac)*( e2+3.0*c1*e5c*gmel ),&
                   " SHdenom=",eden
+#endif
          ENDIF
        ENDIF
 
@@ -1855,9 +2510,9 @@ CONTAINS
 
 !   **  Level 3 : start  **
        IF ( closure .GE. 3.0 ) THEN
-          t2sq = qdiv*b2*elsq*sh(k)*dtl(k)**2
-          r2sq = qdiv*b2*elsq*sh(k)*dqw(k)**2
-          c2sq = qdiv*b2*elsq*sh(k)*dtl(k)*dqw(k)
+          t2sq = qdiv*b2*elsq*sh(k)*ws_trb_dtl(k, jcol)**2
+          r2sq = qdiv*b2*elsq*sh(k)*ws_trb_dqw(k, jcol)**2
+          c2sq = qdiv*b2*elsq*sh(k)*ws_trb_dtl(k, jcol)*ws_trb_dqw(k, jcol)
           t3sq = MAX( tsq(k)*abk+tsq(k-1)*afk, 0.0 )
           r3sq = MAX( qsq(k)*abk+qsq(k-1)*afk, 0.0 )
           c3sq =      cov(k)*abk+cov(k-1)*afk
@@ -1879,7 +2534,7 @@ CONTAINS
 !
 !     **  Limitation on q, instead of L/q  **
           dlsq =  elsq
-          IF ( q3sq/dlsq .LT. -gh(k) ) q3sq = -dlsq*gh(k)
+          IF ( q3sq/dlsq .LT. -ws_trb_gh(k, jcol) ) q3sq = -dlsq*ws_trb_gh(k, jcol)
 !
 !     **  Limitation on c3sq (0.12 =< cw =< 0.76) **
           ! Use Janjic's (2001; p 13-17) methodology (eqs 4.11-414 and 5.7-5.10)
@@ -1985,11 +2640,13 @@ CONTAINS
           IF ( debug_code ) THEN
             IF (sh(k)<-0.3 .OR. sm(k)<-0.3 .OR. &
               qke(k) < -0.1 .or. ABS(smd) .gt. 2.0) THEN
+#ifndef _OPENACC
               print*," MYNN; mym_turbulence3.0; sh=",sh(k)," k=",k
-              print*," gm=",gm(k)," gh=",gh(k)," sm=",sm(k)
+              print*," gm=",ws_trb_gm(k, jcol)," gh=",ws_trb_gh(k, jcol)," sm=",sm(k)
               print*," q2sq=",q2sq," q3sq=",q3sq," q3/q2=",q3sq/q2sq
               print*," qke=",qke(k)," el=",el(k)," ri=",ri
               print*," PBLH=",zi," u=",u(k)," v=",v(k)
+#endif
             ENDIF
           ENDIF
 
@@ -2014,19 +2671,19 @@ CONTAINS
            sh(k) = MAX(sh(k), 0.05*MIN(cldavg,1.0) )
        ENDIF
 !
-       elq = el(k)*qkw(k)
+       elq = el(k)*ws_trb_qkw(k, jcol)
        elh = elq*qdiv
 
        ! Production of TKE (pdk), T-variance (pdt),
        ! q-variance (pdq), and covariance (pdc)
-       pdk(k) = elq*( sm(k)*gm(k)                &
-            &        +sh(k)*gh(k)+gamv ) +       &
+       pdk(k) = elq*( sm(k)*ws_trb_gm(k, jcol)                &
+            &        +sh(k)*ws_trb_gh(k, jcol)+gamv ) +       &
             &    0.5*TKEprodTD(k)        ! xmchen
-       pdt(k) = elh*( sh(k)*dtl(k)+gamt )*dtl(k)
-       pdq(k) = elh*( sh(k)*dqw(k)+gamq )*dqw(k)
-       pdc(k) = elh*( sh(k)*dtl(k)+gamt )        &
-            &   *dqw(k)*0.5                      &
-            & + elh*( sh(k)*dqw(k)+gamq )*dtl(k)*0.5
+       pdt(k) = elh*( sh(k)*ws_trb_dtl(k, jcol)+gamt )*ws_trb_dtl(k, jcol)
+       pdq(k) = elh*( sh(k)*ws_trb_dqw(k, jcol)+gamq )*ws_trb_dqw(k, jcol)
+       pdc(k) = elh*( sh(k)*ws_trb_dtl(k, jcol)+gamt )        &
+            &   *ws_trb_dqw(k, jcol)*0.5                      &
+            & + elh*( sh(k)*ws_trb_dqw(k, jcol)+gamq )*ws_trb_dtl(k, jcol)*0.5
 
        ! Contergradient terms
        tcd(k) = elq*gamt
@@ -2057,7 +2714,7 @@ CONTAINS
 
        !!!Shear Term
        !!!qSHEAR1D(k)=-(upwp*dudz + vpwp*dvdz)
-       qSHEAR1D(k) = elq*sm(k)*gm(k) !staggered
+       qSHEAR1D(k) = elq*sm(k)*ws_trb_gm(k, jcol) !staggered
 
        !!!Buoyancy Term    
        !!!qBUOY1D(k)=grav*Tpwp/thl(k)
@@ -2065,7 +2722,7 @@ CONTAINS
        !qBUOY1D(k) = elq*(sh(k)*(-dTdz*grav/thl(k)) + gamv) !! ORIGINAL CODE
        
        !! Buoyncy term takes the TKEprodTD(k) production now
-       qBUOY1D(k) = elq*(sh(k)*gh(k)+gamv)+0.5*TKEprodTD(k) ! xmchen
+       qBUOY1D(k) = elq*(sh(k)*ws_trb_gh(k, jcol)+gamv)+0.5*TKEprodTD(k) ! xmchen
 
        !!!Dissipation Term (now it evaluated in mym_predict)
        !qDISS1D(k) = (q3sq**(3./2.))/(b1*MAX(el(k),1.)) !! ORIGINAL CODE
@@ -2162,9 +2819,11 @@ CONTAINS
        &            pdk, pdt, pdq, pdc,                                 &
        &            qke, tsq, qsq, cov,                                 &
        &            s_aw,s_awqke,bl_mynn_edmf_tke,                      &
-       &            qWT1D, qDISS1D,bl_mynn_tkebudget)  !! TKE budget  (Puhales, 2020)
+       &            qWT1D, qDISS1D,bl_mynn_tkebudget, jcol)  !! TKE budget  (Puhales, 2020)
 
 !-------------------------------------------------------------------
+    !$acc routine seq
+    integer, intent(in) :: jcol   ! column slice of the workspace
     integer, intent(in) :: kts,kte
 
 #ifdef HARDCODE_VERTICAL
@@ -2184,17 +2843,11 @@ CONTAINS
     
     !!  TKE budget  (Puhales, 2020, WRF 4.2.1)  << EOB 
     real(kind_phys), dimension(kts:kte), intent(out) :: qWT1D, qDISS1D
-    real(kind_phys), dimension(kts:kte) :: tke_up,dzinv
     !! >> EOB
     
     integer :: k
-    real(kind_phys), dimension(kts:kte) :: qkw, bp, rp, df3q
     real(kind_phys):: vkz,pdk1,phm,pdt1,pdq1,pdc1,b1l,b2l,onoff
-    real(kind_phys), dimension(kts:kte) :: dtz
-    real(kind_phys), dimension(kts:kte) :: a,b,c,d,x
 
-    real(kind_phys), dimension(kts:kte) :: rhoinv
-    real(kind_phys), dimension(kts:kte+1) :: rhoz,kqdz,kmdz
 
     ! REGULATE THE MOMENTUM MIXING FROM THE MASS-FLUX SCHEME (on or off)
     IF (.not. bl_mynn_edmf_tke) THEN
@@ -2210,35 +2863,35 @@ CONTAINS
 !
     DO k = kts,kte
 !!       qke(k) = MAX(qke(k), 0.0)
-       qkw(k) = SQRT( MAX( qke(k), 0.0 ) )
-       df3q(k)=Sqfac*dfq(k)
-       dtz(k)=delt/dz(k)
+       ws_prd_qkw(k, jcol) = SQRT( MAX( qke(k), 0.0 ) )
+       ws_prd_df3q(k, jcol)=Sqfac*dfq(k)
+       ws_prd_dtz(k, jcol)=delt/dz(k)
     END DO
 !
 !JOE-add conservation + stability criteria
     !Prepare "constants" for diffusion equation.
     !khdz = rho*Kh/dz = rho*dfh
-    rhoz(kts)  =rho(kts)
-    rhoinv(kts)=1./rho(kts)
-    kqdz(kts)  =rhoz(kts)*df3q(kts)
-    kmdz(kts)  =rhoz(kts)*dfq(kts)
+    ws_prd_rhoz(kts, jcol)  =rho(kts)
+    ws_prd_rhoinv(kts, jcol)=1./rho(kts)
+    ws_prd_kqdz(kts, jcol)  =ws_prd_rhoz(kts, jcol)*ws_prd_df3q(kts, jcol)
+    ws_prd_kmdz(kts, jcol)  =ws_prd_rhoz(kts, jcol)*dfq(kts)
     DO k=kts+1,kte
-       rhoz(k)  =(rho(k)*dz(k-1) + rho(k-1)*dz(k))/(dz(k-1)+dz(k))
-       rhoz(k)  =  MAX(rhoz(k),1E-4)
-       rhoinv(k)=1./MAX(rho(k),1E-4)
-       kqdz(k)  = rhoz(k)*df3q(k) ! for TKE
-       kmdz(k)  = rhoz(k)*dfq(k)  ! for T'2, q'2, and T'q'
+       ws_prd_rhoz(k, jcol)  =(rho(k)*dz(k-1) + rho(k-1)*dz(k))/(dz(k-1)+dz(k))
+       ws_prd_rhoz(k, jcol)  =  MAX(ws_prd_rhoz(k, jcol),1E-4)
+       ws_prd_rhoinv(k, jcol)=1./MAX(rho(k),1E-4)
+       ws_prd_kqdz(k, jcol)  = ws_prd_rhoz(k, jcol)*ws_prd_df3q(k, jcol) ! for TKE
+       ws_prd_kmdz(k, jcol)  = ws_prd_rhoz(k, jcol)*dfq(k)  ! for T'2, q'2, and T'q'
     ENDDO
-    rhoz(kte+1)=rhoz(kte)
-    kqdz(kte+1)=rhoz(kte+1)*df3q(kte)
-    kmdz(kte+1)=rhoz(kte+1)*dfq(kte)
+    ws_prd_rhoz(kte+1, jcol)=ws_prd_rhoz(kte, jcol)
+    ws_prd_kqdz(kte+1, jcol)=ws_prd_rhoz(kte+1, jcol)*ws_prd_df3q(kte, jcol)
+    ws_prd_kmdz(kte+1, jcol)=ws_prd_rhoz(kte+1, jcol)*dfq(kte)
 
     !stability criteria for mf
     DO k=kts+1,kte-1
-       kqdz(k) = MAX(kqdz(k),  0.5* s_aw(k))
-       kqdz(k) = MAX(kqdz(k), -0.5*(s_aw(k)-s_aw(k+1)))
-       kmdz(k) = MAX(kmdz(k),  0.5* s_aw(k))
-       kmdz(k) = MAX(kmdz(k), -0.5*(s_aw(k)-s_aw(k+1)))
+       ws_prd_kqdz(k, jcol) = MAX(ws_prd_kqdz(k, jcol),  0.5* s_aw(k))
+       ws_prd_kqdz(k, jcol) = MAX(ws_prd_kqdz(k, jcol), -0.5*(s_aw(k)-s_aw(k+1)))
+       ws_prd_kmdz(k, jcol) = MAX(ws_prd_kmdz(k, jcol),  0.5* s_aw(k))
+       ws_prd_kmdz(k, jcol) = MAX(ws_prd_kmdz(k, jcol), -0.5*(s_aw(k)-s_aw(k+1)))
     ENDDO
     !end conservation mods
 
@@ -2262,8 +2915,8 @@ CONTAINS
 !!    DO k = kts+1,kte-1
     DO k = kts,kte-1
        b1l = b1*0.5*( el(k+1)+el(k) )
-       bp(k) = 2.*qkw(k) / b1l
-       rp(k) = pdk(k+1) + pdk(k)
+       ws_prd_bp(k, jcol) = 2.*ws_prd_qkw(k, jcol) / b1l
+       ws_prd_rp(k, jcol) = pdk(k+1) + pdk(k)
     END DO
 
 !!    a(1)=0.
@@ -2284,15 +2937,15 @@ CONTAINS
 !       c(k)=   - dtz(k)*df3q(k+1) - 0.5*dtz(k)*s_aw(k+1)*onoff
 !       d(k)=rp(k)*delt + qke(k) + dtz(k)*(s_awqke(k)-s_awqke(k+1))*onoff
 !JOE 8/22/20 improve conservation
-       a(k)=   - dtz(k)*kqdz(k)*rhoinv(k)                       &
-           &   + 0.5*dtz(k)*rhoinv(k)*s_aw(k)*onoff
-       b(k)=1. + dtz(k)*(kqdz(k)+kqdz(k+1))*rhoinv(k)           &
-           &   + 0.5*dtz(k)*rhoinv(k)*(s_aw(k)-s_aw(k+1))*onoff &
-           &   + bp(k)*delt
-       c(k)=   - dtz(k)*kqdz(k+1)*rhoinv(k)                     &
-           &   - 0.5*dtz(k)*rhoinv(k)*s_aw(k+1)*onoff
-       d(k)=rp(k)*delt + qke(k)                                 &
-           &   + dtz(k)*rhoinv(k)*(s_awqke(k)-s_awqke(k+1))*onoff
+       ws_prd_a(k, jcol)=   - ws_prd_dtz(k, jcol)*ws_prd_kqdz(k, jcol)*ws_prd_rhoinv(k, jcol)                       &
+           &   + 0.5*ws_prd_dtz(k, jcol)*ws_prd_rhoinv(k, jcol)*s_aw(k)*onoff
+       ws_prd_b(k, jcol)=1. + ws_prd_dtz(k, jcol)*(ws_prd_kqdz(k, jcol)+ws_prd_kqdz(k+1, jcol))*ws_prd_rhoinv(k, jcol)           &
+           &   + 0.5*ws_prd_dtz(k, jcol)*ws_prd_rhoinv(k, jcol)*(s_aw(k)-s_aw(k+1))*onoff &
+           &   + ws_prd_bp(k, jcol)*delt
+       ws_prd_c(k, jcol)=   - ws_prd_dtz(k, jcol)*ws_prd_kqdz(k+1, jcol)*ws_prd_rhoinv(k, jcol)                     &
+           &   - 0.5*ws_prd_dtz(k, jcol)*ws_prd_rhoinv(k, jcol)*s_aw(k+1)*onoff
+       ws_prd_d(k, jcol)=ws_prd_rp(k, jcol)*delt + qke(k)                                 &
+           &   + ws_prd_dtz(k, jcol)*ws_prd_rhoinv(k, jcol)*(s_awqke(k)-s_awqke(k+1))*onoff
     ENDDO
 
 !!    DO k=kts+1,kte-1
@@ -2308,17 +2961,17 @@ CONTAINS
 !    c(kte)=0.
 !    d(kte)=0.
 !! "prescribed value"
-    a(kte)=0.
-    b(kte)=1.
-    c(kte)=0.
-    d(kte)=qke(kte)
+    ws_prd_a(kte, jcol)=0.
+    ws_prd_b(kte, jcol)=1.
+    ws_prd_c(kte, jcol)=0.
+    ws_prd_d(kte, jcol)=qke(kte)
 
 !    CALL tridiag(kte,a,b,c,d)
-    CALL tridiag2(kte,a,b,c,d,x)
+    CALL tridiag2(kte,ws_prd_a(:, jcol),ws_prd_b(:, jcol),ws_prd_c(:, jcol),ws_prd_d(:, jcol),ws_prd_x(:, jcol), jcol)
 
     DO k=kts,kte
 !       qke(k)=max(d(k-kts+1), 1.e-4)
-       qke(k)=max(x(k), 1.e-4)
+       qke(k)=max(ws_prd_x(k, jcol), 1.e-4)
        qke(k)=min(qke(k), 150.)
     ENDDO
       
@@ -2326,27 +2979,30 @@ CONTAINS
 !!  TKE budget  (Puhales, 2020, WRF 4.2.1)  << EOB 
     IF (bl_mynn_tkebudget) THEN
        !! TKE Vertical transport << EOBvt
-        tke_up=0.5*qke
-        dzinv=1./dz
+        ws_prd_tke_up(:, jcol)=0.5*qke
+        ws_prd_dzinv(:, jcol)=1./dz
         k=kts
-        qWT1D(k)=dzinv(k)*(                                    &
-            &  (kqdz(k+1)*(tke_up(k+1)-tke_up(k))-kqdz(k)*tke_up(k)) &
-            &  + 0.5*rhoinv(k)*(s_aw(k+1)*tke_up(k+1)          &
-            &  +      (s_aw(k+1)-s_aw(k))*tke_up(k)            &
+        qWT1D(k)=ws_prd_dzinv(k, jcol)*(                                    &
+            &  (ws_prd_kqdz(k+1, jcol)*(ws_prd_tke_up(k+1, jcol)-ws_prd_tke_up(k, jcol))-ws_prd_kqdz(k, &
+               & jcol)*ws_prd_tke_up(k, jcol)) &
+            &  + 0.5*ws_prd_rhoinv(k, jcol)*(s_aw(k+1)*ws_prd_tke_up(k+1, jcol)          &
+            &  +      (s_aw(k+1)-s_aw(k))*ws_prd_tke_up(k, jcol)            &
             &  +      (s_awqke(k)-s_awqke(k+1)))*onoff) !unstaggered
         DO k=kts+1,kte-1
-            qWT1D(k)=dzinv(k)*(                                &
-            & (kqdz(k+1)*(tke_up(k+1)-tke_up(k))-kqdz(k)*(tke_up(k)-tke_up(k-1))) &
-            &  + 0.5*rhoinv(k)*(s_aw(k+1)*tke_up(k+1)          &
-            &  +      (s_aw(k+1)-s_aw(k))*tke_up(k)            &
-            &  -                  s_aw(k)*tke_up(k-1)          &
+            qWT1D(k)=ws_prd_dzinv(k, jcol)*(                                &
+            & (ws_prd_kqdz(k+1, jcol)*(ws_prd_tke_up(k+1, jcol)-ws_prd_tke_up(k, jcol))-ws_prd_kqdz(k, &
+               & jcol)*(ws_prd_tke_up(k, jcol)-ws_prd_tke_up(k-1, jcol))) &
+            &  + 0.5*ws_prd_rhoinv(k, jcol)*(s_aw(k+1)*ws_prd_tke_up(k+1, jcol)          &
+            &  +      (s_aw(k+1)-s_aw(k))*ws_prd_tke_up(k, jcol)            &
+            &  -                  s_aw(k)*ws_prd_tke_up(k-1, jcol)          &
             &  +      (s_awqke(k)-s_awqke(k+1)))*onoff) !unstaggered
         ENDDO
         k=kte
-        qWT1D(k)=dzinv(k)*(-kqdz(k)*(tke_up(k)-tke_up(k-1)) &
-            &  + 0.5*rhoinv(k)*(-s_aw(k)*tke_up(k)-s_aw(k)*tke_up(k-1)+s_awqke(k))*onoff) !unstaggered
+        qWT1D(k)=ws_prd_dzinv(k, jcol)*(-ws_prd_kqdz(k, jcol)*(ws_prd_tke_up(k, jcol)-ws_prd_tke_up(k-1, jcol)) &
+            &  + 0.5*ws_prd_rhoinv(k, jcol)*(-s_aw(k)*ws_prd_tke_up(k, jcol)-s_aw(k)*ws_prd_tke_up(k-1, &
+               & jcol)+s_awqke(k))*onoff) !unstaggered
         !!  >> EOBvt
-        qDISS1D=bp*tke_up !! TKE dissipation rate !unstaggered
+        qDISS1D=ws_prd_bp(:, jcol)*ws_prd_tke_up(:, jcol) !! TKE dissipation rate !unstaggered
     END IF
 !! >> EOB 
    
@@ -2355,8 +3011,8 @@ CONTAINS
        !   **  Prediction of the moisture variance  **
        DO k = kts,kte-1
           b2l   = b2*0.5*( el(k+1)+el(k) )
-          bp(k) = 2.*qkw(k) / b2l
-          rp(k) = pdq(k+1) + pdq(k)
+          ws_prd_bp(k, jcol) = 2.*ws_prd_qkw(k, jcol) / b2l
+          ws_prd_rp(k, jcol) = pdq(k+1) + pdq(k)
        END DO
 
        !zero gradient for qsq at bottom and top
@@ -2367,31 +3023,32 @@ CONTAINS
 
        ! Since dfq(kts)=0.0, a(1)=0.0 and b(1)=1.+dtz(k)*dfq(k+1)+bp(k)*delt.
        DO k=kts,kte-1
-          a(k)=   - dtz(k)*kmdz(k)*rhoinv(k)
-          b(k)=1. + dtz(k)*(kmdz(k)+kmdz(k+1))*rhoinv(k) + bp(k)*delt
-          c(k)=   - dtz(k)*kmdz(k+1)*rhoinv(k)
-          d(k)=rp(k)*delt + qsq(k)
+          ws_prd_a(k, jcol)=   - ws_prd_dtz(k, jcol)*ws_prd_kmdz(k, jcol)*ws_prd_rhoinv(k, jcol)
+          ws_prd_b(k, jcol)=1. + ws_prd_dtz(k, jcol)*(ws_prd_kmdz(k, jcol)+ws_prd_kmdz(k+1, jcol))*ws_prd_rhoinv(k, &
+             & jcol) + ws_prd_bp(k, jcol)*delt
+          ws_prd_c(k, jcol)=   - ws_prd_dtz(k, jcol)*ws_prd_kmdz(k+1, jcol)*ws_prd_rhoinv(k, jcol)
+          ws_prd_d(k, jcol)=ws_prd_rp(k, jcol)*delt + qsq(k)
        ENDDO
 
-       a(kte)=-1. !0.
-       b(kte)=1.
-       c(kte)=0.
-       d(kte)=0.
+       ws_prd_a(kte, jcol)=-1. !0.
+       ws_prd_b(kte, jcol)=1.
+       ws_prd_c(kte, jcol)=0.
+       ws_prd_d(kte, jcol)=0.
 
 !       CALL tridiag(kte,a,b,c,d)
-    CALL tridiag2(kte,a,b,c,d,x)
+    CALL tridiag2(kte,ws_prd_a(:, jcol),ws_prd_b(:, jcol),ws_prd_c(:, jcol),ws_prd_d(:, jcol),ws_prd_x(:, jcol), jcol)
        
        DO k=kts,kte
           !qsq(k)=d(k-kts+1)
-          qsq(k)=MAX(x(k),1e-17)
+          qsq(k)=MAX(ws_prd_x(k, jcol),1e-17)
        ENDDO
     ELSE
        !level 2.5 - use level 2 diagnostic
        DO k = kts,kte-1
-          IF ( qkw(k) .LE. 0.0 ) THEN
+          IF ( ws_prd_qkw(k, jcol) .LE. 0.0 ) THEN
              b2l = 0.0
           ELSE
-             b2l = b2*0.25*( el(k+1)+el(k) )/qkw(k)
+             b2l = b2*0.25*( el(k+1)+el(k) )/ws_prd_qkw(k, jcol)
           END IF
           qsq(k) = b2l*( pdq(k+1)+pdq(k) )
        END DO
@@ -2407,8 +3064,8 @@ CONTAINS
 !!       DO k = kts+1,kte-1
        DO k = kts,kte-1
           b2l = b2*0.5*( el(k+1)+el(k) )
-          bp(k) = 2.*qkw(k) / b2l
-          rp(k) = pdt(k+1) + pdt(k) 
+          ws_prd_bp(k, jcol) = 2.*ws_prd_qkw(k, jcol) / b2l
+          ws_prd_rp(k, jcol) = pdt(k+1) + pdt(k) 
        END DO
        
 !zero gradient for tsq at bottom and top
@@ -2425,10 +3082,11 @@ CONTAINS
           !c(k-kts+1)=-dtz(k)*dfq(k+1)
           !d(k-kts+1)=rp(k)*delt + tsq(k)
 !JOE 8/22/20 improve conservation
-          a(k)=   - dtz(k)*kmdz(k)*rhoinv(k)
-          b(k)=1. + dtz(k)*(kmdz(k)+kmdz(k+1))*rhoinv(k) + bp(k)*delt
-          c(k)=   - dtz(k)*kmdz(k+1)*rhoinv(k)
-          d(k)=rp(k)*delt + tsq(k)
+          ws_prd_a(k, jcol)=   - ws_prd_dtz(k, jcol)*ws_prd_kmdz(k, jcol)*ws_prd_rhoinv(k, jcol)
+          ws_prd_b(k, jcol)=1. + ws_prd_dtz(k, jcol)*(ws_prd_kmdz(k, jcol)+ws_prd_kmdz(k+1, jcol))*ws_prd_rhoinv(k, &
+             & jcol) + ws_prd_bp(k, jcol)*delt
+          ws_prd_c(k, jcol)=   - ws_prd_dtz(k, jcol)*ws_prd_kmdz(k+1, jcol)*ws_prd_rhoinv(k, jcol)
+          ws_prd_d(k, jcol)=ws_prd_rp(k, jcol)*delt + tsq(k)
        ENDDO
 
 !!       DO k=kts+1,kte-1
@@ -2438,25 +3096,25 @@ CONTAINS
 !!          d(k-kts+1)=rp(k)*delt + tsq(k) - tsq(k)*bp(k)*delt
 !!       ENDDO
 
-       a(kte)=-1. !0.
-       b(kte)=1.
-       c(kte)=0.
-       d(kte)=0.
+       ws_prd_a(kte, jcol)=-1. !0.
+       ws_prd_b(kte, jcol)=1.
+       ws_prd_c(kte, jcol)=0.
+       ws_prd_d(kte, jcol)=0.
        
 !       CALL tridiag(kte,a,b,c,d)
-       CALL tridiag2(kte,a,b,c,d,x)
+       CALL tridiag2(kte,ws_prd_a(:, jcol),ws_prd_b(:, jcol),ws_prd_c(:, jcol),ws_prd_d(:, jcol),ws_prd_x(:, jcol), jcol)
 
        DO k=kts,kte
 !          tsq(k)=d(k-kts+1)
-           tsq(k)=x(k)
+           tsq(k)=ws_prd_x(k, jcol)
        ENDDO
 
 !   **  Prediction of the temperature-moisture covariance  **
 !!       DO k = kts+1,kte-1
        DO k = kts,kte-1
           b2l = b2*0.5*( el(k+1)+el(k) )
-          bp(k) = 2.*qkw(k) / b2l
-          rp(k) = pdc(k+1) + pdc(k) 
+          ws_prd_bp(k, jcol) = 2.*ws_prd_qkw(k, jcol) / b2l
+          ws_prd_rp(k, jcol) = pdc(k+1) + pdc(k) 
        END DO
        
 !zero gradient for tqcov at bottom and top
@@ -2473,10 +3131,11 @@ CONTAINS
           !c(k-kts+1)=-dtz(k)*dfq(k+1)
           !d(k-kts+1)=rp(k)*delt + cov(k)
 !JOE 8/22/20 improve conservation
-          a(k)=   - dtz(k)*kmdz(k)*rhoinv(k)
-          b(k)=1. + dtz(k)*(kmdz(k)+kmdz(k+1))*rhoinv(k) + bp(k)*delt
-          c(k)=   - dtz(k)*kmdz(k+1)*rhoinv(k)
-          d(k)=rp(k)*delt + cov(k)
+          ws_prd_a(k, jcol)=   - ws_prd_dtz(k, jcol)*ws_prd_kmdz(k, jcol)*ws_prd_rhoinv(k, jcol)
+          ws_prd_b(k, jcol)=1. + ws_prd_dtz(k, jcol)*(ws_prd_kmdz(k, jcol)+ws_prd_kmdz(k+1, jcol))*ws_prd_rhoinv(k, &
+             & jcol) + ws_prd_bp(k, jcol)*delt
+          ws_prd_c(k, jcol)=   - ws_prd_dtz(k, jcol)*ws_prd_kmdz(k+1, jcol)*ws_prd_rhoinv(k, jcol)
+          ws_prd_d(k, jcol)=ws_prd_rp(k, jcol)*delt + cov(k)
        ENDDO
 
 !!       DO k=kts+1,kte-1
@@ -2486,27 +3145,27 @@ CONTAINS
 !!          d(k-kts+1)=rp(k)*delt + cov(k) - cov(k)*bp(k)*delt
 !!       ENDDO
 
-       a(kte)=-1. !0.
-       b(kte)=1.
-       c(kte)=0.
-       d(kte)=0.
+       ws_prd_a(kte, jcol)=-1. !0.
+       ws_prd_b(kte, jcol)=1.
+       ws_prd_c(kte, jcol)=0.
+       ws_prd_d(kte, jcol)=0.
 
 !       CALL tridiag(kte,a,b,c,d)
-    CALL tridiag2(kte,a,b,c,d,x)
+    CALL tridiag2(kte,ws_prd_a(:, jcol),ws_prd_b(:, jcol),ws_prd_c(:, jcol),ws_prd_d(:, jcol),ws_prd_x(:, jcol), jcol)
        
        DO k=kts,kte
 !          cov(k)=d(k-kts+1)
-          cov(k)=x(k)
+          cov(k)=ws_prd_x(k, jcol)
        ENDDO
        
     ELSE
 
        !Not level 3 - default to level 2 diagnostic
        DO k = kts,kte-1
-          IF ( qkw(k) .LE. 0.0 ) THEN
+          IF ( ws_prd_qkw(k, jcol) .LE. 0.0 ) THEN
              b2l = 0.0
           ELSE
-             b2l = b2*0.25*( el(k+1)+el(k) )/qkw(k)
+             b2l = b2*0.25*( el(k+1)+el(k) )/ws_prd_qkw(k, jcol)
           END IF
 !
           tsq(k) = b2l*( pdt(k+1)+pdt(k) )
@@ -2569,10 +3228,12 @@ CONTAINS
     &            cldfra_bl1D,              &
     &            PBLH1,HFX1,               &
     &            Vt, Vq, th, sgm, rmo,     &
-    &            spp_pbl,rstoch_col        )
+    &            spp_pbl,rstoch_col        , jcol)
 
 !-------------------------------------------------------------------
 
+    !$acc routine seq
+    integer, intent(in) :: jcol   ! column slice of the workspace
     integer, intent(in)   :: kts,kte, bl_mynn_cloudpdf
 
 #ifdef HARDCODE_VERTICAL
@@ -2589,7 +3250,6 @@ CONTAINS
 
     real(kind_phys), dimension(kts:kte), intent(inout) :: vt,vq,sgm
 
-    real(kind_phys), dimension(kts:kte) :: alp,a,bet,b,ql,q1,RH
     real(kind_phys), dimension(kts:kte), intent(out) :: qc_bl1D,qi_bl1D, &
          &cldfra_bl1D
     DOUBLE PRECISION :: t3sq, r3sq, c3sq
@@ -2669,8 +3329,8 @@ CONTAINS
            !dqw/dT: Clausius-Clapeyron
            dqsl = qsl*ep_2*xlv/( r_d*t**2 )
 
-           alp(k) = 1.0/( 1.0+dqsl*xlvcp )
-           bet(k) = dqsl*exner(k)
+           ws_cnd_alp(k, jcol) = 1.0/( 1.0+dqsl*xlvcp )
+           ws_cnd_bet(k, jcol) = dqsl*exner(k)
 
            !Sommeria and Deardorff (1977) scheme, as implemented
            !in Nakanishi and Niino (2009), Appendix B
@@ -2678,38 +3338,38 @@ CONTAINS
            r3sq = MAX( qsq(k), 0.0 )
            c3sq =      cov(k)
            c3sq = SIGN( MIN( ABS(c3sq), SQRT(t3sq*r3sq) ), c3sq )
-           r3sq = r3sq +bet(k)**2*t3sq -2.0*bet(k)*c3sq
+           r3sq = r3sq +ws_cnd_bet(k, jcol)**2*t3sq -2.0*ws_cnd_bet(k, jcol)*c3sq
            !DEFICIT/EXCESS WATER CONTENT
            qmq  = qw(k) -qsl
            !ORIGINAL STANDARD DEVIATION
            sgm(k) = SQRT( MAX( r3sq, 1.0d-10 ))
            !NORMALIZED DEPARTURE FROM SATURATION
-           q1(k)   = qmq / sgm(k)
+           ws_cnd_q1(k, jcol)   = qmq / sgm(k)
            !CLOUD FRACTION. rr2 = 1/SQRT(2) = 0.707
-           cldfra_bl1D(k) = 0.5*( 1.0+erf( q1(k)*rr2 ) )
+           cldfra_bl1D(k) = 0.5*( 1.0+erf( ws_cnd_q1(k, jcol)*rr2 ) )
 
-           q1k  = q1(k)
+           q1k  = ws_cnd_q1(k, jcol)
            eq1  = rrp*EXP( -0.5*q1k*q1k )
            qll  = MAX( cldfra_bl1D(k)*q1k + eq1, 0.0 )
            !ESTIMATED LIQUID WATER CONTENT (UNNORMALIZED)
-           ql(k) = alp(k)*sgm(k)*qll
+           ws_cnd_ql(k, jcol) = ws_cnd_alp(k, jcol)*sgm(k)*qll
            !LIMIT SPECIES TO TEMPERATURE RANGES
            liq_frac = min(1.0_kind_phys, max(0.0_kind_phys,(t-240.0)/29.0))
-           qc_bl1D(k) = liq_frac*ql(k)
-           qi_bl1D(k) = (1.0 - liq_frac)*ql(k)
+           qc_bl1D(k) = liq_frac*ws_cnd_ql(k, jcol)
+           qi_bl1D(k) = (1.0 - liq_frac)*ws_cnd_ql(k, jcol)
 
            !Now estimate the buoyancy flux functions
            q2p = xlvcp/exner(k)
-           pt = thl(k) +q2p*ql(k) ! potential temp
+           pt = thl(k) +q2p*ws_cnd_ql(k, jcol) ! potential temp
 
            !qt is a THETA-V CONVERSION FOR TOTAL WATER (i.e., THETA-V = qt*THETA)
            qt   = 1.0 +p608*qw(k) -(1.+p608)*(qc_bl1D(k)+qi_bl1D(k))*cldfra_bl1D(k)
-           rac  = alp(k)*( cldfra_bl1D(K)-qll*eq1 )*( q2p*qt-(1.+p608)*pt )
+           rac  = ws_cnd_alp(k, jcol)*( cldfra_bl1D(K)-qll*eq1 )*( q2p*qt-(1.+p608)*pt )
 
            !BUOYANCY FACTORS: wherever vt and vq are used, there is a
            !"+1" and "+tv0", respectively, so these are subtracted out here.
            !vt is unitless and vq has units of K.
-           vt(k) =      qt-1.0 -rac*bet(k)
+           vt(k) =      qt-1.0 -rac*ws_cnd_bet(k, jcol)
            vq(k) = p608*pt-tv0 +rac
 
         END DO
@@ -2726,8 +3386,8 @@ CONTAINS
            !dqw/dT: Clausius-Clapeyron
            dqsl = qsl*ep_2*xlv/( r_d*t**2 )
 
-           alp(k) = 1.0/( 1.0+dqsl*xlvcp )
-           bet(k) = dqsl*exner(k)
+           ws_cnd_alp(k, jcol) = 1.0/( 1.0+dqsl*xlvcp )
+           ws_cnd_bet(k, jcol) = dqsl*exner(k)
 
            if (k .eq. kts) then 
              dzk = 0.5*dz(k)
@@ -2736,37 +3396,37 @@ CONTAINS
            end if
            dth = 0.5*(thl(k+1)+thl(k)) - 0.5*(thl(k)+thl(MAX(k-1,kts)))
            dqw = 0.5*(qw(k+1) + qw(k)) - 0.5*(qw(k) + qw(MAX(k-1,kts)))
-           sgm(k) = SQRT( MAX( (alp(k)**2 * MAX(el(k)**2,0.1) * &
+           sgm(k) = SQRT( MAX( (ws_cnd_alp(k, jcol)**2 * MAX(el(k)**2,0.1) * &
                              b2 * MAX(Sh(k),0.03))/4. * &
-                      (dqw/dzk - bet(k)*(dth/dzk ))**2 , 1.0e-10) )
+                      (dqw/dzk - ws_cnd_bet(k, jcol)*(dth/dzk ))**2 , 1.0e-10) )
            qmq   = qw(k) -qsl
-           q1(k) = qmq / sgm(k)
-           cldfra_bl1D(K) = 0.5*( 1.0+erf( q1(k)*rr2 ) )
+           ws_cnd_q1(k, jcol) = qmq / sgm(k)
+           cldfra_bl1D(K) = 0.5*( 1.0+erf( ws_cnd_q1(k, jcol)*rr2 ) )
 
            !now compute estimated lwc for PBL scheme's use 
            !qll IS THE NORMALIZED LIQUID WATER CONTENT (Sommeria and
            !Deardorff (1977, eq 29a). rrp = 1/(sqrt(2*pi)) = 0.3989
-           q1k  = q1(k)
+           q1k  = ws_cnd_q1(k, jcol)
            eq1  = rrp*EXP( -0.5*q1k*q1k )
            qll  = MAX( cldfra_bl1D(K)*q1k + eq1, 0.0 )
            !ESTIMATED LIQUID WATER CONTENT (UNNORMALIZED)
-           ql (k) = alp(k)*sgm(k)*qll
+           ws_cnd_ql(k, jcol) = ws_cnd_alp(k, jcol)*sgm(k)*qll
            liq_frac = min(1.0_kind_phys, max(0.0_kind_phys,(t-240.0)/29.0))
-           qc_bl1D(k) = liq_frac*ql(k)
-           qi_bl1D(k) = (1.0 - liq_frac)*ql(k)
+           qc_bl1D(k) = liq_frac*ws_cnd_ql(k, jcol)
+           qi_bl1D(k) = (1.0 - liq_frac)*ws_cnd_ql(k, jcol)
 
            !Now estimate the buoyancy flux functions
            q2p = xlvcp/exner(k)
-           pt = thl(k) +q2p*ql(k) ! potential temp
+           pt = thl(k) +q2p*ws_cnd_ql(k, jcol) ! potential temp
 
            !qt is a THETA-V CONVERSION FOR TOTAL WATER (i.e., THETA-V = qt*THETA)
            qt   = 1.0 +p608*qw(k) -(1.+p608)*(qc_bl1D(k)+qi_bl1D(k))*cldfra_bl1D(k)
-           rac  = alp(k)*( cldfra_bl1D(K)-qll*eq1 )*( q2p*qt-(1.+p608)*pt )
+           rac  = ws_cnd_alp(k, jcol)*( cldfra_bl1D(K)-qll*eq1 )*( q2p*qt-(1.+p608)*pt )
 
            !BUOYANCY FACTORS: wherever vt and vq are used, there is a
            !"+1" and "+tv0", respectively, so these are subtracted out here.
            !vt is unitless and vq has units of K.
-           vt(k) =      qt-1.0 -rac*bet(k)
+           vt(k) =      qt-1.0 -rac*ws_cnd_bet(k, jcol)
            vq(k) = p608*pt-tv0 +rac
 
         END DO
@@ -2784,19 +3444,19 @@ CONTAINS
 
            t      = th(k)*exner(k)
            xl     = xl_blend(t,t0c,tice,cice,cliq,cpv,xls,xlv) ! obtain latent heat
-           qsat_tk= qsat_blend(t,t0c,tice,p(k))                ! saturation water vapor mixing ratio at tk and p
-           rh(k)  = MAX(MIN(rhmax, qw(k)/MAX(1.E-10_kind_phys,qsat_tk)),0.001_kind_phys)
+           qsat_tk= qsat_blend_b(t,t0c,tice,p(k))                ! saturation water vapor mixing ratio at tk and p
+           ws_cnd_rh(k, jcol)  = MAX(MIN(rhmax, qw(k)/MAX(1.E-10_kind_phys,qsat_tk)),0.001_kind_phys)
 
            !dqw/dT: Clausius-Clapeyron
            dqsl   = qsat_tk*ep_2*xlv/( r_d*t**2 )
-           alp(k) = 1.0/( 1.0+dqsl*xlvcp )
-           bet(k) = dqsl*exner(k)
+           ws_cnd_alp(k, jcol) = 1.0/( 1.0+dqsl*xlvcp )
+           ws_cnd_bet(k, jcol) = dqsl*exner(k)
  
            rsl    = xl*qsat_tk / (r_v*t**2)  ! slope of C-C curve at t (=abs temperature)
                                              ! CB02, Eqn. 4
            cpm    = cp + qw(k)*cpv           ! CB02, sec. 2, para. 1
-           a(k)   = 1./(1. + xl*rsl/cpm)     ! CB02 variable "a"
-           b(k)   = a(k)*rsl                 ! CB02 variable "b"
+           ws_cnd_a(k, jcol)   = 1./(1. + xl*rsl/cpm)     ! CB02 variable "a"
+           ws_cnd_b(k, jcol)   = ws_cnd_a(k, jcol)*rsl                 ! CB02 variable "b"
 
            !SPP
            qw_pert= qw(k) + qw(k)*0.5*rstoch_col(k)*real(spp_pbl)
@@ -2822,30 +3482,30 @@ CONTAINS
            qpct   = min(qpct, max(qpct_sfc, qpct_pbl*zagl/500.) )
            sgm(k) = max( sgm(k), qsat_tk*qpct )
 
-           q1(k)  = qmq  / sgm(k)  ! Q1, the normalized saturation
+           ws_cnd_q1(k, jcol)  = qmq  / sgm(k)  ! Q1, the normalized saturation
 
            !Add condition for falling/settling into low-RH layers, so at least
            !some cloud fraction is applied for all qc, qs, and qi.
-           rh_hack= rh(k)
+           rh_hack= ws_cnd_rh(k, jcol)
            wt2    = min(max( zagl - pblh2, 0.0 )/300., 1.0)
            !ensure adequate RH & q1 when qi is at least 1e-9 (above the PBLH)
            if ((qi(k)+qs(k))>1.e-9 .and. (zagl .gt. pblh2)) then
               rh_hack =min(rhmax, rhcrit + wt2*0.045*(9.0 + log10(qi(k)+qs(k))))
-              rh(k)   =max(rh(k), rh_hack)
+              ws_cnd_rh(k, jcol)   =max(ws_cnd_rh(k, jcol), rh_hack)
               !add rh-based q1
-              q1_rh   =-3. + 3.*(rh(k)-rhcrit)/(1.-rhcrit)
-              q1(k)   =max(q1_rh, q1(k) )
+              q1_rh   =-3. + 3.*(ws_cnd_rh(k, jcol)-rhcrit)/(1.-rhcrit)
+              ws_cnd_q1(k, jcol)   =max(q1_rh, ws_cnd_q1(k, jcol) )
            endif
            !ensure adequate rh & q1 when qc is at least 1e-6 (above the PBLH)
            if (qc(k)>1.e-6 .and. (zagl .gt. pblh2)) then
               rh_hack =min(rhmax, rhcrit + wt2*0.08*(6.0 + log10(qc(k))))
-              rh(k)   =max(rh(k), rh_hack)
+              ws_cnd_rh(k, jcol)   =max(ws_cnd_rh(k, jcol), rh_hack)
               !add rh-based q1
-              q1_rh   =-3. + 3.*(rh(k)-rhcrit)/(1.-rhcrit)
-              q1(k)   =max(q1_rh, q1(k) )
+              q1_rh   =-3. + 3.*(ws_cnd_rh(k, jcol)-rhcrit)/(1.-rhcrit)
+              ws_cnd_q1(k, jcol)   =max(q1_rh, ws_cnd_q1(k, jcol) )
            endif
 
-           q1k   = q1(k)          ! backup Q1 for later modification
+           q1k   = ws_cnd_q1(k, jcol)          ! backup Q1 for later modification
 
            ! Specify cloud fraction
            !Original C-B cloud fraction, allows cloud fractions out to q1 = -3.5
@@ -2853,7 +3513,7 @@ CONTAINS
            !Waynes LES fit  - over-diffuse, when limits removed from vt & vq & fng
            !cldfra_bl1D(K) = max(0., min(1., 0.5+0.36*atan(1.2*(q1(k)+0.4))))
            !Best compromise: Improves marine stratus without adding much cold bias.
-           cldfra_bl1D(k) = max(0._kind_phys, min(1._kind_phys, 0.5+0.36*atan(1.8*(q1(k)+0.2))))
+           cldfra_bl1D(k) = max(0._kind_phys, min(1._kind_phys, 0.5+0.36*atan(1.8*(ws_cnd_q1(k, jcol)+0.2))))
 
            ! Specify hydrometeors
            ! JAYMES- this option added 8 May 2015
@@ -2897,9 +3557,9 @@ CONTAINS
            !limiting Q1 to avoid too much diffusion in cloud layers
            !q1k=max(Q1(k),-2.0)
            if ((xland-1.5).GE.0) then   ! water
-              q1k=max(Q1(k),-2.5)
+              q1k=max(ws_cnd_q1(k, jcol),-2.5)
            else                         ! land
-              q1k=max(Q1(k),-2.0)
+              q1k=max(ws_cnd_q1(k, jcol),-2.0)
            endif
            ! "Fng" represents the non-Gaussian transport factor
            ! (non-dimensional) from Bechtold et al. 1995 
@@ -2929,7 +3589,7 @@ CONTAINS
            wt    = min(zagl/zsl, 1.0) !=0 at z=0 m, =1 above ekman layer
            cfmax = cfmax*wt
 
-           bb = b(k)*t/th(k) ! bb is "b" in BCMT95.  Their "b" differs from
+           bb = ws_cnd_b(k, jcol)*t/th(k) ! bb is "b" in BCMT95.  Their "b" differs from
                              ! "b" in CB02 (i.e., b(k) above) by a factor
                              ! of T/theta.  Strictly, b(k) above is formulated in
                              ! terms of sat. mixing ratio, but bb in BCMT95 is
@@ -2939,7 +3599,7 @@ CONTAINS
            alpha = 0.61*th(k)
            beta  = (th(k)/t)*(xl/cp) - 1.61*th(k)
            vt(k) = qww   - cfmax*beta*bb*Fng   - 1.
-           vq(k) = alpha + cfmax*beta*a(k)*Fng - tv0
+           vq(k) = alpha + cfmax*beta*ws_cnd_a(k, jcol)*Fng - tv0
            ! vt and vq correspond to beta-theta and beta-q, respectively,  
            ! in NN09, Eq. B8.  They also correspond to the bracketed
            ! expressions in BCMT95, Eq. 15, since (s*ql/sigma^2) = cldfra*Fng
@@ -2950,7 +3610,7 @@ CONTAINS
            fac_damp = min(zagl * 0.0025, 1.0)
            !cld_factor = 1.0 + fac_damp*MAX(0.0, ( RH(k) - 0.75 ) / 0.26 )**1.9 !HRRRv4
            !cld_factor = 1.0 + fac_damp*min((max(0.0, ( RH(k) - 0.92 )) / 0.25 )**2, 0.3)
-           cld_factor = 1.0 + fac_damp*min((max(0.0_kind_phys, ( RH(k) - 0.92 )) / 0.145)**2, 0.37)
+           cld_factor = 1.0 + fac_damp*min((max(0.0_kind_phys, ( ws_cnd_rh(k, jcol) - 0.92 )) / 0.145)**2, 0.37)
            cldfra_bl1D(K) = min( 1._kind_phys, cld_factor*cldfra_bl1D(K) )
         enddo
 
@@ -2965,7 +3625,7 @@ CONTAINS
          END DO
       ENDIF
 !
-      ql(kte) = ql(kte-1)
+      ws_cnd_ql(kte, jcol) = ws_cnd_ql(kte-1, jcol)
       vt(kte) = vt(kte-1)
       vq(kte) = vq(kte-1)
       qc_bl1D(kte)=0.
@@ -3016,9 +3676,11 @@ CONTAINS
        &bl_mynn_cloudmix,                     &
        &bl_mynn_mixqt,                        &
        &bl_mynn_edmf_mom,                     &
-       &bl_mynn_mixscalars                    )
+       &bl_mynn_mixscalars                    , jcol)
 
 !-------------------------------------------------------------------
+    !$acc routine seq
+    integer, intent(in) :: jcol   ! column slice of the workspace
     integer, intent(in) :: kts,kte
 
 #ifdef HARDCODE_VERTICAL
@@ -3063,13 +3725,6 @@ CONTAINS
 
 !local vars
 
-    real(kind_phys), dimension(kts:kte) :: dtz,dfhc,dfmc,delp
-    real(kind_phys), dimension(kts:kte) :: sqv2,sqc2,sqi2,sqs2,sqw2,      &
-          &qni2,qnc2,qnwfa2,qnifa2,qnbca2,ozone2
-    real(kind_phys), dimension(kts:kte) :: zfac,plumeKh,rhoinv
-    real(kind_phys), dimension(kts:kte) :: a,b,c,d,x
-    real(kind_phys), dimension(kts:kte+1) :: rhoz,                        & !rho on model interface
-          &khdz,kmdz
     real(kind_phys):: rhs,gfluxm,gfluxp,dztop,maxdfh,mindfh,maxcf,maxKh,zw
     real(kind_phys):: t,esat,qsl,onoff,kh,km,dzk,rhosfc
     real(kind_phys):: ustdrag,ustdiff,qvflux
@@ -3094,36 +3749,36 @@ CONTAINS
     !Prepare "constants" for diffusion equation.
     !khdz = rho*Kh/dz = rho*dfh
     rhosfc     = psfc/(R_d*(tk(kts)+p608*qv(kts)))
-    dtz(kts)   =delt/dz(kts)
-    rhoz(kts)  =rho(kts)
-    rhoinv(kts)=1./rho(kts)
-    khdz(kts)  =rhoz(kts)*dfh(kts)
-    kmdz(kts)  =rhoz(kts)*dfm(kts)
-    delp(kts)  = psfc - (p(kts+1)*dz(kts) + p(kts)*dz(kts+1))/(dz(kts)+dz(kts+1))
+    ws_tnd_dtz(kts, jcol)   =delt/dz(kts)
+    ws_tnd_rhoz(kts, jcol)  =rho(kts)
+    ws_tnd_rhoinv(kts, jcol)=1./rho(kts)
+    ws_tnd_khdz(kts, jcol)  =ws_tnd_rhoz(kts, jcol)*dfh(kts)
+    ws_tnd_kmdz(kts, jcol)  =ws_tnd_rhoz(kts, jcol)*dfm(kts)
+    ws_tnd_delp(kts, jcol)  = psfc - (p(kts+1)*dz(kts) + p(kts)*dz(kts+1))/(dz(kts)+dz(kts+1))
     DO k=kts+1,kte
-       dtz(k)   =delt/dz(k)
-       rhoz(k)  =(rho(k)*dz(k-1) + rho(k-1)*dz(k))/(dz(k-1)+dz(k))
-       rhoz(k)  =  MAX(rhoz(k),1E-4)
-       rhoinv(k)=1./MAX(rho(k),1E-4)
+       ws_tnd_dtz(k, jcol)   =delt/dz(k)
+       ws_tnd_rhoz(k, jcol)  =(rho(k)*dz(k-1) + rho(k-1)*dz(k))/(dz(k-1)+dz(k))
+       ws_tnd_rhoz(k, jcol)  =  MAX(ws_tnd_rhoz(k, jcol),1E-4)
+       ws_tnd_rhoinv(k, jcol)=1./MAX(rho(k),1E-4)
        dzk      = 0.5  *( dz(k)+dz(k-1) )
-       khdz(k)  = rhoz(k)*dfh(k)
-       kmdz(k)  = rhoz(k)*dfm(k)
+       ws_tnd_khdz(k, jcol)  = ws_tnd_rhoz(k, jcol)*dfh(k)
+       ws_tnd_kmdz(k, jcol)  = ws_tnd_rhoz(k, jcol)*dfm(k)
     ENDDO
     DO k=kts+1,kte-1
-       delp(k)  = (p(k)*dz(k-1) + p(k-1)*dz(k))/(dz(k)+dz(k-1)) - &
+       ws_tnd_delp(k, jcol)  = (p(k)*dz(k-1) + p(k-1)*dz(k))/(dz(k)+dz(k-1)) - &
                   (p(k+1)*dz(k) + p(k)*dz(k+1))/(dz(k)+dz(k+1))
     ENDDO
-    delp(kte)  =delp(kte-1)
-    rhoz(kte+1)=rhoz(kte)
-    khdz(kte+1)=rhoz(kte+1)*dfh(kte)
-    kmdz(kte+1)=rhoz(kte+1)*dfm(kte)
+    ws_tnd_delp(kte, jcol)  =ws_tnd_delp(kte-1, jcol)
+    ws_tnd_rhoz(kte+1, jcol)=ws_tnd_rhoz(kte, jcol)
+    ws_tnd_khdz(kte+1, jcol)=ws_tnd_rhoz(kte+1, jcol)*dfh(kte)
+    ws_tnd_kmdz(kte+1, jcol)=ws_tnd_rhoz(kte+1, jcol)*dfm(kte)
 
     !stability criteria for mf
     DO k=kts+1,kte-1
-       khdz(k) = MAX(khdz(k),  0.5*s_aw(k))
-       khdz(k) = MAX(khdz(k), -0.5*(s_aw(k)-s_aw(k+1)))
-       kmdz(k) = MAX(kmdz(k),  0.5*s_aw(k))
-       kmdz(k) = MAX(kmdz(k), -0.5*(s_aw(k)-s_aw(k+1)))
+       ws_tnd_khdz(k, jcol) = MAX(ws_tnd_khdz(k, jcol),  0.5*s_aw(k))
+       ws_tnd_khdz(k, jcol) = MAX(ws_tnd_khdz(k, jcol), -0.5*(s_aw(k)-s_aw(k+1)))
+       ws_tnd_kmdz(k, jcol) = MAX(ws_tnd_kmdz(k, jcol),  0.5*s_aw(k))
+       ws_tnd_kmdz(k, jcol) = MAX(ws_tnd_kmdz(k, jcol), -0.5*(s_aw(k)-s_aw(k+1)))
     ENDDO
 
     ustdrag = MIN(ust*ust,0.99)/wspd  ! limit at ~ 20 m/s
@@ -3137,30 +3792,30 @@ CONTAINS
     k=kts
 
 !rho-weighted (drag in b-vector):
-    a(k)=  -dtz(k)*kmdz(k)*rhoinv(k)
-    b(k)=1.+dtz(k)*(kmdz(k+1)+rhosfc*ust**2/wspd)*rhoinv(k)     &
-           & - 0.5*dtz(k)*rhoinv(k)*s_aw(k+1)*onoff             &
-           & - 0.5*dtz(k)*rhoinv(k)*sd_aw(k+1)*onoff
-    c(k)=  -dtz(k)*kmdz(k+1)*rhoinv(k) &
-           & - 0.5*dtz(k)*rhoinv(k)*s_aw(k+1)*onoff             &
-           & - 0.5*dtz(k)*rhoinv(k)*sd_aw(k+1)*onoff
-    d(k)=u(k)  + dtz(k)*uoce*ust**2/wspd                        &
-           & - dtz(k)*rhoinv(k)*s_awu(k+1)*onoff                &
-           & + dtz(k)*rhoinv(k)*sd_awu(k+1)*onoff               &
+    ws_tnd_a(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_kmdz(k, jcol)*ws_tnd_rhoinv(k, jcol)
+    ws_tnd_b(k, jcol)=1.+ws_tnd_dtz(k, jcol)*(ws_tnd_kmdz(k+1, jcol)+rhosfc*ust**2/wspd)*ws_tnd_rhoinv(k, jcol)     &
+           & - 0.5*ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*s_aw(k+1)*onoff             &
+           & - 0.5*ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*sd_aw(k+1)*onoff
+    ws_tnd_c(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_kmdz(k+1, jcol)*ws_tnd_rhoinv(k, jcol) &
+           & - 0.5*ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*s_aw(k+1)*onoff             &
+           & - 0.5*ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*sd_aw(k+1)*onoff
+    ws_tnd_d(k, jcol)=u(k)  + ws_tnd_dtz(k, jcol)*uoce*ust**2/wspd                        &
+           & - ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*s_awu(k+1)*onoff                &
+           & + ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*sd_awu(k+1)*onoff               &
            & + sub_u(k)*delt + det_u(k)*delt
 
     do k=kts+1,kte-1
-       a(k)=  -dtz(k)*kmdz(k)*rhoinv(k)                         &
-           &  + 0.5*dtz(k)*rhoinv(k)*s_aw(k)*onoff              &
-           &  + 0.5*dtz(k)*rhoinv(k)*sd_aw(k)*onoff
-       b(k)=1.+ dtz(k)*(kmdz(k)+kmdz(k+1))*rhoinv(k)            &
-           &  + 0.5*dtz(k)*rhoinv(k)*(s_aw(k)-s_aw(k+1))*onoff  &
-           &  + 0.5*dtz(k)*rhoinv(k)*(sd_aw(k)-sd_aw(k+1))*onoff
-       c(k)=  - dtz(k)*kmdz(k+1)*rhoinv(k)                      &
-           &  - 0.5*dtz(k)*rhoinv(k)*s_aw(k+1)*onoff            &
-           &  - 0.5*dtz(k)*rhoinv(k)*sd_aw(k+1)*onoff
-       d(k)=u(k) + dtz(k)*rhoinv(k)*(s_awu(k)-s_awu(k+1))*onoff &
-           &  - dtz(k)*rhoinv(k)*(sd_awu(k)-sd_awu(k+1))*onoff  &
+       ws_tnd_a(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_kmdz(k, jcol)*ws_tnd_rhoinv(k, jcol)                         &
+           &  + 0.5*ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*s_aw(k)*onoff              &
+           &  + 0.5*ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*sd_aw(k)*onoff
+       ws_tnd_b(k, jcol)=1.+ ws_tnd_dtz(k, jcol)*(ws_tnd_kmdz(k, jcol)+ws_tnd_kmdz(k+1, jcol))*ws_tnd_rhoinv(k, jcol)            &
+           &  + 0.5*ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*(s_aw(k)-s_aw(k+1))*onoff  &
+           &  + 0.5*ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*(sd_aw(k)-sd_aw(k+1))*onoff
+       ws_tnd_c(k, jcol)=  - ws_tnd_dtz(k, jcol)*ws_tnd_kmdz(k+1, jcol)*ws_tnd_rhoinv(k, jcol)                      &
+           &  - 0.5*ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*s_aw(k+1)*onoff            &
+           &  - 0.5*ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*sd_aw(k+1)*onoff
+       ws_tnd_d(k, jcol)=u(k) + ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*(s_awu(k)-s_awu(k+1))*onoff &
+           &  - ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*(sd_awu(k)-sd_awu(k+1))*onoff  &
            &  + sub_u(k)*delt + det_u(k)*delt
     enddo
 
@@ -3177,18 +3832,18 @@ CONTAINS
 !    d(kte)=gradu_top*dztop
 
 !! prescribed value
-    a(kte)=0
-    b(kte)=1.
-    c(kte)=0.
-    d(kte)=u(kte)
+    ws_tnd_a(kte, jcol)=0
+    ws_tnd_b(kte, jcol)=1.
+    ws_tnd_c(kte, jcol)=0.
+    ws_tnd_d(kte, jcol)=u(kte)
 
 !    CALL tridiag(kte,a,b,c,d)
-    CALL tridiag2(kte,a,b,c,d,x)
+    CALL tridiag2(kte,ws_tnd_a(:, jcol),ws_tnd_b(:, jcol),ws_tnd_c(:, jcol),ws_tnd_d(:, jcol),ws_tnd_x(:, jcol), jcol)
 !    CALL tridiag3(kte,a,b,c,d,x)
 
     DO k=kts,kte
 !       du(k)=(d(k-kts+1)-u(k))/delt
-       du(k)=(x(k)-u(k))/delt
+       du(k)=(ws_tnd_x(k, jcol)-u(k))/delt
     ENDDO
 
 !!============================================
@@ -3198,30 +3853,30 @@ CONTAINS
     k=kts
 
 !rho-weighted (drag in b-vector):
-    a(k)=  -dtz(k)*kmdz(k)*rhoinv(k)
-    b(k)=1.+dtz(k)*(kmdz(k+1) + rhosfc*ust**2/wspd)*rhoinv(k)   &
-        &  - 0.5*dtz(k)*rhoinv(k)*s_aw(k+1)*onoff               &
-        &  - 0.5*dtz(k)*rhoinv(k)*sd_aw(k+1)*onoff
-    c(k)=  -dtz(k)*kmdz(k+1)*rhoinv(k)                          &
-        &  - 0.5*dtz(k)*rhoinv(k)*s_aw(k+1)*onoff               &
-        &  - 0.5*dtz(k)*rhoinv(k)*sd_aw(k+1)*onoff
-    d(k)=v(k)  + dtz(k)*voce*ust**2/wspd                        &
-        &  - dtz(k)*rhoinv(k)*s_awv(k+1)*onoff                  &
-        &  + dtz(k)*rhoinv(k)*sd_awv(k+1)*onoff                 &
+    ws_tnd_a(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_kmdz(k, jcol)*ws_tnd_rhoinv(k, jcol)
+    ws_tnd_b(k, jcol)=1.+ws_tnd_dtz(k, jcol)*(ws_tnd_kmdz(k+1, jcol) + rhosfc*ust**2/wspd)*ws_tnd_rhoinv(k, jcol)   &
+        &  - 0.5*ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*s_aw(k+1)*onoff               &
+        &  - 0.5*ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*sd_aw(k+1)*onoff
+    ws_tnd_c(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_kmdz(k+1, jcol)*ws_tnd_rhoinv(k, jcol)                          &
+        &  - 0.5*ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*s_aw(k+1)*onoff               &
+        &  - 0.5*ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*sd_aw(k+1)*onoff
+    ws_tnd_d(k, jcol)=v(k)  + ws_tnd_dtz(k, jcol)*voce*ust**2/wspd                        &
+        &  - ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*s_awv(k+1)*onoff                  &
+        &  + ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*sd_awv(k+1)*onoff                 &
         &  + sub_v(k)*delt + det_v(k)*delt
 
     do k=kts+1,kte-1
-       a(k)=  -dtz(k)*kmdz(k)*rhoinv(k)                         &
-         & + 0.5*dtz(k)*rhoinv(k)*s_aw(k)*onoff                 &
-         & + 0.5*dtz(k)*rhoinv(k)*sd_aw(k)*onoff
-       b(k)=1.+dtz(k)*(kmdz(k)+kmdz(k+1))*rhoinv(k)             &
-         & + 0.5*dtz(k)*rhoinv(k)*(s_aw(k)-s_aw(k+1))*onoff     &
-         & + 0.5*dtz(k)*rhoinv(k)*(sd_aw(k)-sd_aw(k+1))*onoff
-       c(k)=  -dtz(k)*kmdz(k+1)*rhoinv(k)                       &
-         & - 0.5*dtz(k)*rhoinv(k)*s_aw(k+1)*onoff               &
-         & - 0.5*dtz(k)*rhoinv(k)*sd_aw(k+1)*onoff
-       d(k)=v(k) + dtz(k)*rhoinv(k)*(s_awv(k)-s_awv(k+1))*onoff &
-         & - dtz(k)*rhoinv(k)*(sd_awv(k)-sd_awv(k+1))*onoff     &
+       ws_tnd_a(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_kmdz(k, jcol)*ws_tnd_rhoinv(k, jcol)                         &
+         & + 0.5*ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*s_aw(k)*onoff                 &
+         & + 0.5*ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*sd_aw(k)*onoff
+       ws_tnd_b(k, jcol)=1.+ws_tnd_dtz(k, jcol)*(ws_tnd_kmdz(k, jcol)+ws_tnd_kmdz(k+1, jcol))*ws_tnd_rhoinv(k, jcol)             &
+         & + 0.5*ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*(s_aw(k)-s_aw(k+1))*onoff     &
+         & + 0.5*ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*(sd_aw(k)-sd_aw(k+1))*onoff
+       ws_tnd_c(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_kmdz(k+1, jcol)*ws_tnd_rhoinv(k, jcol)                       &
+         & - 0.5*ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*s_aw(k+1)*onoff               &
+         & - 0.5*ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*sd_aw(k+1)*onoff
+       ws_tnd_d(k, jcol)=v(k) + ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*(s_awv(k)-s_awv(k+1))*onoff &
+         & - ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*(sd_awv(k)-sd_awv(k+1))*onoff     &
          & + sub_v(k)*delt + det_v(k)*delt
     enddo
 
@@ -3238,18 +3893,18 @@ CONTAINS
 !    d(kte)=gradv_top*dztop
 
 !! prescribed value
-    a(kte)=0
-    b(kte)=1.
-    c(kte)=0.
-    d(kte)=v(kte)
+    ws_tnd_a(kte, jcol)=0
+    ws_tnd_b(kte, jcol)=1.
+    ws_tnd_c(kte, jcol)=0.
+    ws_tnd_d(kte, jcol)=v(kte)
 
 !    CALL tridiag(kte,a,b,c,d)
-    CALL tridiag2(kte,a,b,c,d,x)
+    CALL tridiag2(kte,ws_tnd_a(:, jcol),ws_tnd_b(:, jcol),ws_tnd_c(:, jcol),ws_tnd_d(:, jcol),ws_tnd_x(:, jcol), jcol)
 !    CALL tridiag3(kte,a,b,c,d,x)
 
     DO k=kts,kte
 !       dv(k)=(d(k-kts+1)-v(k))/delt
-       dv(k)=(x(k)-v(k))/delt
+       dv(k)=(ws_tnd_x(k, jcol)-v(k))/delt
     ENDDO
 
 !!============================================
@@ -3274,20 +3929,27 @@ CONTAINS
 !    ENDDO
 
 !rho-weighted: rhosfc*X*rhoinv(k)
-    a(k)=  -dtz(k)*khdz(k)*rhoinv(k)
-    b(k)=1.+dtz(k)*(khdz(k+1)+khdz(k))*rhoinv(k) - 0.5*dtz(k)*rhoinv(k)*s_aw(k+1) - 0.5*dtz(k)*rhoinv(k)*sd_aw(k+1)
-    c(k)=  -dtz(k)*khdz(k+1)*rhoinv(k)           - 0.5*dtz(k)*rhoinv(k)*s_aw(k+1) - 0.5*dtz(k)*rhoinv(k)*sd_aw(k+1)
-    d(k)=thl(k)  + dtz(k)*rhosfc*flt*rhoinv(k) + tcd(k)*delt &
-       & - dtz(k)*rhoinv(k)*s_awthl(k+1) -dtz(k)*rhoinv(k)*sd_awthl(k+1) + &
+    ws_tnd_a(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_khdz(k, jcol)*ws_tnd_rhoinv(k, jcol)
+    ws_tnd_b(k, jcol)=1.+ws_tnd_dtz(k, jcol)*(ws_tnd_khdz(k+1, jcol)+ws_tnd_khdz(k, jcol))*ws_tnd_rhoinv(k, jcol) - &
+       & 0.5*ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*s_aw(k+1) - 0.5*ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, &
+       & jcol)*sd_aw(k+1)
+    ws_tnd_c(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_khdz(k+1, jcol)*ws_tnd_rhoinv(k, jcol)           - 0.5*ws_tnd_dtz(k, &
+       & jcol)*ws_tnd_rhoinv(k, jcol)*s_aw(k+1) - 0.5*ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*sd_aw(k+1)
+    ws_tnd_d(k, jcol)=thl(k)  + ws_tnd_dtz(k, jcol)*rhosfc*flt*ws_tnd_rhoinv(k, jcol) + tcd(k)*delt &
+       & - ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*s_awthl(k+1) -ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*sd_awthl(k+1) + &
        & diss_heat(k)*delt + sub_thl(k)*delt + det_thl(k)*delt
 
     DO k=kts+1,kte-1
-       a(k)=  -dtz(k)*khdz(k)*rhoinv(k)     + 0.5*dtz(k)*rhoinv(k)*s_aw(k) + 0.5*dtz(k)*rhoinv(k)*sd_aw(k)
-       b(k)=1.+dtz(k)*(khdz(k)+khdz(k+1))*rhoinv(k) + &
-           &   0.5*dtz(k)*rhoinv(k)*(s_aw(k)-s_aw(k+1)) + 0.5*dtz(k)*rhoinv(k)*(sd_aw(k)-sd_aw(k+1))
-       c(k)=  -dtz(k)*khdz(k+1)*rhoinv(k) - 0.5*dtz(k)*rhoinv(k)*s_aw(k+1) - 0.5*dtz(k)*rhoinv(k)*sd_aw(k+1)
-       d(k)=thl(k) + tcd(k)*delt + &
-          & dtz(k)*rhoinv(k)*(s_awthl(k)-s_awthl(k+1)) + dtz(k)*rhoinv(k)*(sd_awthl(k)-sd_awthl(k+1)) + &
+       ws_tnd_a(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_khdz(k, jcol)*ws_tnd_rhoinv(k, jcol)     + 0.5*ws_tnd_dtz(k, &
+          & jcol)*ws_tnd_rhoinv(k, jcol)*s_aw(k) + 0.5*ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*sd_aw(k)
+       ws_tnd_b(k, jcol)=1.+ws_tnd_dtz(k, jcol)*(ws_tnd_khdz(k, jcol)+ws_tnd_khdz(k+1, jcol))*ws_tnd_rhoinv(k, jcol) + &
+           &   0.5*ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*(s_aw(k)-s_aw(k+1)) + 0.5*ws_tnd_dtz(k, &
+              & jcol)*ws_tnd_rhoinv(k, jcol)*(sd_aw(k)-sd_aw(k+1))
+       ws_tnd_c(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_khdz(k+1, jcol)*ws_tnd_rhoinv(k, jcol) - 0.5*ws_tnd_dtz(k, &
+          & jcol)*ws_tnd_rhoinv(k, jcol)*s_aw(k+1) - 0.5*ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*sd_aw(k+1)
+       ws_tnd_d(k, jcol)=thl(k) + tcd(k)*delt + &
+          & ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*(s_awthl(k)-s_awthl(k+1)) + ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, &
+             & jcol)*(sd_awthl(k)-sd_awthl(k+1)) + &
           &       diss_heat(k)*delt + &
           &       sub_thl(k)*delt + det_thl(k)*delt
     ENDDO
@@ -3306,18 +3968,18 @@ CONTAINS
 !    d(kte)=gradth_top*dztop
 
 !! prescribed value
-    a(kte)=0.
-    b(kte)=1.
-    c(kte)=0.
-    d(kte)=thl(kte)
+    ws_tnd_a(kte, jcol)=0.
+    ws_tnd_b(kte, jcol)=1.
+    ws_tnd_c(kte, jcol)=0.
+    ws_tnd_d(kte, jcol)=thl(kte)
 
 !    CALL tridiag(kte,a,b,c,d)
-    CALL tridiag2(kte,a,b,c,d,x)
+    CALL tridiag2(kte,ws_tnd_a(:, jcol),ws_tnd_b(:, jcol),ws_tnd_c(:, jcol),ws_tnd_d(:, jcol),ws_tnd_x(:, jcol), jcol)
 !    CALL tridiag3(kte,a,b,c,d,x)
 
     DO k=kts,kte
        !thl(k)=d(k-kts+1)
-       thl(k)=x(k)
+       thl(k)=ws_tnd_x(k, jcol)
     ENDDO
 
 IF (bl_mynn_mixqt) THEN
@@ -3344,17 +4006,25 @@ IF (bl_mynn_mixqt) THEN
 !    ENDDO
 
 !rho-weighted:
-    a(k)=  -dtz(k)*khdz(k)*rhoinv(k)
-    b(k)=1.+dtz(k)*(khdz(k+1)+khdz(k))*rhoinv(k) - 0.5*dtz(k)*rhoinv(k)*s_aw(k+1) - 0.5*dtz(k)*rhoinv(k)*sd_aw(k+1)
-    c(k)=  -dtz(k)*khdz(k+1)*rhoinv(k)           - 0.5*dtz(k)*rhoinv(k)*s_aw(k+1) - 0.5*dtz(k)*rhoinv(k)*sd_aw(k+1)
-    d(k)=sqw(k)  + dtz(k)*rhosfc*flq*rhoinv(k) + qcd(k)*delt - dtz(k)*rhoinv(k)*s_awqt(k+1) - dtz(k)*rhoinv(k)*sd_awqt(k+1)
+    ws_tnd_a(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_khdz(k, jcol)*ws_tnd_rhoinv(k, jcol)
+    ws_tnd_b(k, jcol)=1.+ws_tnd_dtz(k, jcol)*(ws_tnd_khdz(k+1, jcol)+ws_tnd_khdz(k, jcol))*ws_tnd_rhoinv(k, jcol) - &
+       & 0.5*ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*s_aw(k+1) - 0.5*ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, &
+       & jcol)*sd_aw(k+1)
+    ws_tnd_c(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_khdz(k+1, jcol)*ws_tnd_rhoinv(k, jcol)           - 0.5*ws_tnd_dtz(k, &
+       & jcol)*ws_tnd_rhoinv(k, jcol)*s_aw(k+1) - 0.5*ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*sd_aw(k+1)
+    ws_tnd_d(k, jcol)=sqw(k)  + ws_tnd_dtz(k, jcol)*rhosfc*flq*ws_tnd_rhoinv(k, jcol) + qcd(k)*delt - ws_tnd_dtz(k, &
+       & jcol)*ws_tnd_rhoinv(k, jcol)*s_awqt(k+1) - ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*sd_awqt(k+1)
 
     DO k=kts+1,kte-1
-       a(k)=  -dtz(k)*khdz(k)*rhoinv(k)     + 0.5*dtz(k)*rhoinv(k)*s_aw(k) + 0.5*dtz(k)*rhoinv(k)*sd_aw(k)
-       b(k)=1.+dtz(k)*(khdz(k)+khdz(k+1))*rhoinv(k) + &
-           &    0.5*dtz(k)*rhoinv(k)*(s_aw(k)-s_aw(k+1)) + 0.5*dtz(k)*rhoinv(k)*(sd_aw(k)-sd_aw(k+1))
-       c(k)=  -dtz(k)*khdz(k+1)*rhoinv(k) - 0.5*dtz(k)*rhoinv(k)*s_aw(k+1) - 0.5*dtz(k)*rhoinv(k)*sd_aw(k+1)
-       d(k)=sqw(k) + qcd(k)*delt + dtz(k)*rhoinv(k)*(s_awqt(k)-s_awqt(k+1)) + dtz(k)*rhoinv(k)*(sd_awqt(k)-sd_awqt(k+1))
+       ws_tnd_a(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_khdz(k, jcol)*ws_tnd_rhoinv(k, jcol)     + 0.5*ws_tnd_dtz(k, &
+          & jcol)*ws_tnd_rhoinv(k, jcol)*s_aw(k) + 0.5*ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*sd_aw(k)
+       ws_tnd_b(k, jcol)=1.+ws_tnd_dtz(k, jcol)*(ws_tnd_khdz(k, jcol)+ws_tnd_khdz(k+1, jcol))*ws_tnd_rhoinv(k, jcol) + &
+           &    0.5*ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*(s_aw(k)-s_aw(k+1)) + 0.5*ws_tnd_dtz(k, &
+              & jcol)*ws_tnd_rhoinv(k, jcol)*(sd_aw(k)-sd_aw(k+1))
+       ws_tnd_c(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_khdz(k+1, jcol)*ws_tnd_rhoinv(k, jcol) - 0.5*ws_tnd_dtz(k, &
+          & jcol)*ws_tnd_rhoinv(k, jcol)*s_aw(k+1) - 0.5*ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*sd_aw(k+1)
+       ws_tnd_d(k, jcol)=sqw(k) + qcd(k)*delt + ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*(s_awqt(k)-s_awqt(k+1)) + &
+          & ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*(sd_awqt(k)-sd_awqt(k+1))
     ENDDO
 
 !! no flux at the top
@@ -3369,20 +4039,20 @@ IF (bl_mynn_mixqt) THEN
 !    c(kte)=0.
 !    d(kte)=gradqv_top*dztop
 !! prescribed value
-    a(kte)=0.
-    b(kte)=1.
-    c(kte)=0.
-    d(kte)=sqw(kte)
+    ws_tnd_a(kte, jcol)=0.
+    ws_tnd_b(kte, jcol)=1.
+    ws_tnd_c(kte, jcol)=0.
+    ws_tnd_d(kte, jcol)=sqw(kte)
 
 !    CALL tridiag(kte,a,b,c,d)
-    CALL tridiag2(kte,a,b,c,d,sqw2)
+    CALL tridiag2(kte,ws_tnd_a(:, jcol),ws_tnd_b(:, jcol),ws_tnd_c(:, jcol),ws_tnd_d(:, jcol),ws_tnd_sqw2(:, jcol), jcol)
 !    CALL tridiag3(kte,a,b,c,d,sqw2)
 
 !    DO k=kts,kte
 !       sqw2(k)=d(k-kts+1)
 !    ENDDO
 ELSE
-    sqw2=sqw
+    ws_tnd_sqw2(:, jcol)=sqw
 ENDIF
 
 IF (.not. bl_mynn_mixqt) THEN
@@ -3409,30 +4079,37 @@ IF (.not. bl_mynn_mixqt) THEN
 !    ENDDO
 
 !rho-weighted:
-    a(k)=  -dtz(k)*khdz(k)*rhoinv(k)
-    b(k)=1.+dtz(k)*(khdz(k+1)+khdz(k))*rhoinv(k) - 0.5*dtz(k)*rhoinv(k)*s_aw(k+1) - 0.5*dtz(k)*rhoinv(k)*sd_aw(k+1)
-    c(k)=  -dtz(k)*khdz(k+1)*rhoinv(k)           - 0.5*dtz(k)*rhoinv(k)*s_aw(k+1) - 0.5*dtz(k)*rhoinv(k)*sd_aw(k+1)
-    d(k)=sqc(k)  + dtz(k)*rhosfc*flqc*rhoinv(k) + qcd(k)*delt &
-       &  - dtz(k)*rhoinv(k)*s_awqc(k+1) - dtz(k)*rhoinv(k)*sd_awqc(k+1) + &
+    ws_tnd_a(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_khdz(k, jcol)*ws_tnd_rhoinv(k, jcol)
+    ws_tnd_b(k, jcol)=1.+ws_tnd_dtz(k, jcol)*(ws_tnd_khdz(k+1, jcol)+ws_tnd_khdz(k, jcol))*ws_tnd_rhoinv(k, jcol) - &
+       & 0.5*ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*s_aw(k+1) - 0.5*ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, &
+       & jcol)*sd_aw(k+1)
+    ws_tnd_c(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_khdz(k+1, jcol)*ws_tnd_rhoinv(k, jcol)           - 0.5*ws_tnd_dtz(k, &
+       & jcol)*ws_tnd_rhoinv(k, jcol)*s_aw(k+1) - 0.5*ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*sd_aw(k+1)
+    ws_tnd_d(k, jcol)=sqc(k)  + ws_tnd_dtz(k, jcol)*rhosfc*flqc*ws_tnd_rhoinv(k, jcol) + qcd(k)*delt &
+       &  - ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*s_awqc(k+1) - ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*sd_awqc(k+1) + &
        &  det_sqc(k)*delt
 
     DO k=kts+1,kte-1
-       a(k)=  -dtz(k)*khdz(k)*rhoinv(k)     + 0.5*dtz(k)*rhoinv(k)*s_aw(k) + 0.5*dtz(k)*rhoinv(k)*sd_aw(k)
-       b(k)=1.+dtz(k)*(khdz(k)+khdz(k+1))*rhoinv(k) + &
-           &    0.5*dtz(k)*rhoinv(k)*(s_aw(k)-s_aw(k+1)) + 0.5*dtz(k)*rhoinv(k)*(sd_aw(k)-sd_aw(k+1))
-       c(k)=  -dtz(k)*khdz(k+1)*rhoinv(k) - 0.5*dtz(k)*rhoinv(k)*s_aw(k+1) - 0.5*dtz(k)*rhoinv(k)*sd_aw(k+1)
-       d(k)=sqc(k) + qcd(k)*delt + dtz(k)*rhoinv(k)*(s_awqc(k)-s_awqc(k+1)) + dtz(k)*rhoinv(k)*(sd_awqc(k)-sd_awqc(k+1)) + &
+       ws_tnd_a(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_khdz(k, jcol)*ws_tnd_rhoinv(k, jcol)     + 0.5*ws_tnd_dtz(k, &
+          & jcol)*ws_tnd_rhoinv(k, jcol)*s_aw(k) + 0.5*ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*sd_aw(k)
+       ws_tnd_b(k, jcol)=1.+ws_tnd_dtz(k, jcol)*(ws_tnd_khdz(k, jcol)+ws_tnd_khdz(k+1, jcol))*ws_tnd_rhoinv(k, jcol) + &
+           &    0.5*ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*(s_aw(k)-s_aw(k+1)) + 0.5*ws_tnd_dtz(k, &
+              & jcol)*ws_tnd_rhoinv(k, jcol)*(sd_aw(k)-sd_aw(k+1))
+       ws_tnd_c(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_khdz(k+1, jcol)*ws_tnd_rhoinv(k, jcol) - 0.5*ws_tnd_dtz(k, &
+          & jcol)*ws_tnd_rhoinv(k, jcol)*s_aw(k+1) - 0.5*ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*sd_aw(k+1)
+       ws_tnd_d(k, jcol)=sqc(k) + qcd(k)*delt + ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*(s_awqc(k)-s_awqc(k+1)) + &
+          & ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*(sd_awqc(k)-sd_awqc(k+1)) + &
           & det_sqc(k)*delt
     ENDDO
 
 ! prescribed value
-    a(kte)=0.
-    b(kte)=1.
-    c(kte)=0.
-    d(kte)=sqc(kte)
+    ws_tnd_a(kte, jcol)=0.
+    ws_tnd_b(kte, jcol)=1.
+    ws_tnd_c(kte, jcol)=0.
+    ws_tnd_d(kte, jcol)=sqc(kte)
 
 !    CALL tridiag(kte,a,b,c,d)
-    CALL tridiag2(kte,a,b,c,d,sqc2)
+    CALL tridiag2(kte,ws_tnd_a(:, jcol),ws_tnd_b(:, jcol),ws_tnd_c(:, jcol),ws_tnd_d(:, jcol),ws_tnd_sqc2(:, jcol), jcol)
 !    CALL tridiag3(kte,a,b,c,d,sqc2)
 
 !    DO k=kts,kte
@@ -3440,7 +4117,7 @@ IF (.not. bl_mynn_mixqt) THEN
 !    ENDDO
   ELSE
     !If not mixing clouds, set "updated" array equal to original array
-    sqc2=sqc
+    ws_tnd_sqc2(:, jcol)=sqc
   ENDIF
 ENDIF
 
@@ -3470,23 +4147,30 @@ IF (.not. bl_mynn_mixqt) THEN
     qvflux = flqv
     if (qvflux < 0.0) then
        !do not allow specified surface flux to reduce qv below 1e-8 kg/kg
-       qvflux = max(qvflux, (min(0.9*sqv(kts) - 1e-8, 0.0)/dtz(kts)))
+       qvflux = max(qvflux, (min(0.9*sqv(kts) - 1e-8, 0.0)/ws_tnd_dtz(kts, jcol)))
     endif
 
 !rho-weighted:  rhosfc*X*rhoinv(k)
-    a(k)=  -dtz(k)*khdz(k)*rhoinv(k)
-    b(k)=1.+dtz(k)*(khdz(k+1)+khdz(k))*rhoinv(k) - 0.5*dtz(k)*rhoinv(k)*s_aw(k+1) - 0.5*dtz(k)*rhoinv(k)*sd_aw(k+1)
-    c(k)=  -dtz(k)*khdz(k+1)*rhoinv(k)           - 0.5*dtz(k)*rhoinv(k)*s_aw(k+1) - 0.5*dtz(k)*rhoinv(k)*sd_aw(k+1)
-    d(k)=sqv(k)  + dtz(k)*rhosfc*qvflux*rhoinv(k) + qcd(k)*delt &
-       &  - dtz(k)*rhoinv(k)*s_awqv(k+1) - dtz(k)*rhoinv(k)*sd_awqv(k+1) + &
+    ws_tnd_a(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_khdz(k, jcol)*ws_tnd_rhoinv(k, jcol)
+    ws_tnd_b(k, jcol)=1.+ws_tnd_dtz(k, jcol)*(ws_tnd_khdz(k+1, jcol)+ws_tnd_khdz(k, jcol))*ws_tnd_rhoinv(k, jcol) - &
+       & 0.5*ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*s_aw(k+1) - 0.5*ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, &
+       & jcol)*sd_aw(k+1)
+    ws_tnd_c(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_khdz(k+1, jcol)*ws_tnd_rhoinv(k, jcol)           - 0.5*ws_tnd_dtz(k, &
+       & jcol)*ws_tnd_rhoinv(k, jcol)*s_aw(k+1) - 0.5*ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*sd_aw(k+1)
+    ws_tnd_d(k, jcol)=sqv(k)  + ws_tnd_dtz(k, jcol)*rhosfc*qvflux*ws_tnd_rhoinv(k, jcol) + qcd(k)*delt &
+       &  - ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*s_awqv(k+1) - ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*sd_awqv(k+1) + &
        & sub_sqv(k)*delt + det_sqv(k)*delt
 
     DO k=kts+1,kte-1
-       a(k)=  -dtz(k)*khdz(k)*rhoinv(k)     + 0.5*dtz(k)*rhoinv(k)*s_aw(k) + 0.5*dtz(k)*rhoinv(k)*sd_aw(k)
-       b(k)=1.+dtz(k)*(khdz(k)+khdz(k+1))*rhoinv(k) + &
-           &    0.5*dtz(k)*rhoinv(k)*(s_aw(k)-s_aw(k+1)) + 0.5*dtz(k)*rhoinv(k)*(sd_aw(k)-sd_aw(k+1))
-       c(k)=  -dtz(k)*khdz(k+1)*rhoinv(k) - 0.5*dtz(k)*rhoinv(k)*s_aw(k+1) - 0.5*dtz(k)*rhoinv(k)*sd_aw(k+1)
-       d(k)=sqv(k) + qcd(k)*delt + dtz(k)*rhoinv(k)*(s_awqv(k)-s_awqv(k+1)) + dtz(k)*rhoinv(k)*(sd_awqv(k)-sd_awqv(k+1)) + &
+       ws_tnd_a(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_khdz(k, jcol)*ws_tnd_rhoinv(k, jcol)     + 0.5*ws_tnd_dtz(k, &
+          & jcol)*ws_tnd_rhoinv(k, jcol)*s_aw(k) + 0.5*ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*sd_aw(k)
+       ws_tnd_b(k, jcol)=1.+ws_tnd_dtz(k, jcol)*(ws_tnd_khdz(k, jcol)+ws_tnd_khdz(k+1, jcol))*ws_tnd_rhoinv(k, jcol) + &
+           &    0.5*ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*(s_aw(k)-s_aw(k+1)) + 0.5*ws_tnd_dtz(k, &
+              & jcol)*ws_tnd_rhoinv(k, jcol)*(sd_aw(k)-sd_aw(k+1))
+       ws_tnd_c(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_khdz(k+1, jcol)*ws_tnd_rhoinv(k, jcol) - 0.5*ws_tnd_dtz(k, &
+          & jcol)*ws_tnd_rhoinv(k, jcol)*s_aw(k+1) - 0.5*ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*sd_aw(k+1)
+       ws_tnd_d(k, jcol)=sqv(k) + qcd(k)*delt + ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*(s_awqv(k)-s_awqv(k+1)) + &
+          & ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*(sd_awqv(k)-sd_awqv(k+1)) + &
           & sub_sqv(k)*delt + det_sqv(k)*delt
     ENDDO
 
@@ -3504,20 +4188,20 @@ IF (.not. bl_mynn_mixqt) THEN
 !    d(kte)=gradqv_top*dztop
 
 ! prescribed value
-    a(kte)=0.
-    b(kte)=1.
-    c(kte)=0.
-    d(kte)=sqv(kte)
+    ws_tnd_a(kte, jcol)=0.
+    ws_tnd_b(kte, jcol)=1.
+    ws_tnd_c(kte, jcol)=0.
+    ws_tnd_d(kte, jcol)=sqv(kte)
 
 !    CALL tridiag(kte,a,b,c,d)
-    CALL tridiag2(kte,a,b,c,d,sqv2)
+    CALL tridiag2(kte,ws_tnd_a(:, jcol),ws_tnd_b(:, jcol),ws_tnd_c(:, jcol),ws_tnd_d(:, jcol),ws_tnd_sqv2(:, jcol), jcol)
 !    CALL tridiag3(kte,a,b,c,d,sqv2)
 
 !    DO k=kts,kte
 !       sqv2(k)=d(k-kts+1)
 !    ENDDO
 ELSE
-    sqv2=sqv
+    ws_tnd_sqv2(:, jcol)=sqv
 ENDIF
 
 !============================================
@@ -3527,16 +4211,16 @@ IF (bl_mynn_cloudmix .AND. FLAG_QI) THEN
 
     k=kts
 !rho-weighted:
-    a(k)=  -dtz(k)*khdz(k)*rhoinv(k)
-    b(k)=1.+dtz(k)*(khdz(k+1)+khdz(k))*rhoinv(k)
-    c(k)=  -dtz(k)*khdz(k+1)*rhoinv(k)
-    d(k)=sqi(k)
+    ws_tnd_a(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_khdz(k, jcol)*ws_tnd_rhoinv(k, jcol)
+    ws_tnd_b(k, jcol)=1.+ws_tnd_dtz(k, jcol)*(ws_tnd_khdz(k+1, jcol)+ws_tnd_khdz(k, jcol))*ws_tnd_rhoinv(k, jcol)
+    ws_tnd_c(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_khdz(k+1, jcol)*ws_tnd_rhoinv(k, jcol)
+    ws_tnd_d(k, jcol)=sqi(k)
 
     DO k=kts+1,kte-1
-       a(k)=  -dtz(k)*khdz(k)*rhoinv(k)
-       b(k)=1.+dtz(k)*(khdz(k)+khdz(k+1))*rhoinv(k)
-       c(k)=  -dtz(k)*khdz(k+1)*rhoinv(k)
-       d(k)=sqi(k)
+       ws_tnd_a(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_khdz(k, jcol)*ws_tnd_rhoinv(k, jcol)
+       ws_tnd_b(k, jcol)=1.+ws_tnd_dtz(k, jcol)*(ws_tnd_khdz(k, jcol)+ws_tnd_khdz(k+1, jcol))*ws_tnd_rhoinv(k, jcol)
+       ws_tnd_c(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_khdz(k+1, jcol)*ws_tnd_rhoinv(k, jcol)
+       ws_tnd_d(k, jcol)=sqi(k)
     ENDDO
 
 !! no flux at the top
@@ -3553,20 +4237,20 @@ IF (bl_mynn_cloudmix .AND. FLAG_QI) THEN
 !    d(kte)=gradqv_top*dztop
 
 !! prescribed value
-    a(kte)=0.
-    b(kte)=1.
-    c(kte)=0.
-    d(kte)=sqi(kte)
+    ws_tnd_a(kte, jcol)=0.
+    ws_tnd_b(kte, jcol)=1.
+    ws_tnd_c(kte, jcol)=0.
+    ws_tnd_d(kte, jcol)=sqi(kte)
 
 !    CALL tridiag(kte,a,b,c,d)
-    CALL tridiag2(kte,a,b,c,d,sqi2)
+    CALL tridiag2(kte,ws_tnd_a(:, jcol),ws_tnd_b(:, jcol),ws_tnd_c(:, jcol),ws_tnd_d(:, jcol),ws_tnd_sqi2(:, jcol), jcol)
 !    CALL tridiag3(kte,a,b,c,d,sqi2)
 
 !    DO k=kts,kte
 !       sqi2(k)=d(k-kts+1)
 !    ENDDO
 ELSE
-   sqi2=sqi
+   ws_tnd_sqi2(:, jcol)=sqi
 ENDIF
 
 !============================================
@@ -3577,33 +4261,33 @@ IF (bl_mynn_cloudmix .AND. .false.) THEN
 
     k=kts
 !rho-weighted:
-    a(k)=  -dtz(k)*khdz(k)*rhoinv(k)
-    b(k)=1.+dtz(k)*(khdz(k+1)+khdz(k))*rhoinv(k)
-    c(k)=  -dtz(k)*khdz(k+1)*rhoinv(k)
-    d(k)=sqs(k)
+    ws_tnd_a(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_khdz(k, jcol)*ws_tnd_rhoinv(k, jcol)
+    ws_tnd_b(k, jcol)=1.+ws_tnd_dtz(k, jcol)*(ws_tnd_khdz(k+1, jcol)+ws_tnd_khdz(k, jcol))*ws_tnd_rhoinv(k, jcol)
+    ws_tnd_c(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_khdz(k+1, jcol)*ws_tnd_rhoinv(k, jcol)
+    ws_tnd_d(k, jcol)=sqs(k)
 
     DO k=kts+1,kte-1
-       a(k)=  -dtz(k)*khdz(k)*rhoinv(k)
-       b(k)=1.+dtz(k)*(khdz(k)+khdz(k+1))*rhoinv(k)
-       c(k)=  -dtz(k)*khdz(k+1)*rhoinv(k)
-       d(k)=sqs(k)
+       ws_tnd_a(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_khdz(k, jcol)*ws_tnd_rhoinv(k, jcol)
+       ws_tnd_b(k, jcol)=1.+ws_tnd_dtz(k, jcol)*(ws_tnd_khdz(k, jcol)+ws_tnd_khdz(k+1, jcol))*ws_tnd_rhoinv(k, jcol)
+       ws_tnd_c(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_khdz(k+1, jcol)*ws_tnd_rhoinv(k, jcol)
+       ws_tnd_d(k, jcol)=sqs(k)
     ENDDO
 
 !! prescribed value
-    a(kte)=0.
-    b(kte)=1.
-    c(kte)=0.
-    d(kte)=sqs(kte)
+    ws_tnd_a(kte, jcol)=0.
+    ws_tnd_b(kte, jcol)=1.
+    ws_tnd_c(kte, jcol)=0.
+    ws_tnd_d(kte, jcol)=sqs(kte)
 
 !    CALL tridiag(kte,a,b,c,d)
-    CALL tridiag2(kte,a,b,c,d,sqs2)
+    CALL tridiag2(kte,ws_tnd_a(:, jcol),ws_tnd_b(:, jcol),ws_tnd_c(:, jcol),ws_tnd_d(:, jcol),ws_tnd_sqs2(:, jcol), jcol)
 !    CALL tridiag3(kte,a,b,c,d,sqs2)
 
 !    DO k=kts,kte
 !       sqs2(k)=d(k-kts+1)
 !    ENDDO
 ELSE
-   sqs2=sqs
+   ws_tnd_sqs2(:, jcol)=sqs
 ENDIF
 
 !!============================================
@@ -3614,36 +4298,40 @@ IF (bl_mynn_cloudmix .AND. FLAG_QNI .AND. &
 
     k=kts
 
-    a(k)=  -dtz(k)*khdz(k)*rhoinv(k)
-    b(k)=1.+dtz(k)*(khdz(k+1)+khdz(k))*rhoinv(k) - 0.5*dtz(k)*rhoinv(k)*s_aw(k+1)*nonloc
-    c(k)=  -dtz(k)*khdz(k+1)*rhoinv(k) - 0.5*dtz(k)*rhoinv(k)*s_aw(k+1)*nonloc
-    d(k)=qni(k)  - dtz(k)*rhoinv(k)*s_awqni(k+1)*nonloc
+    ws_tnd_a(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_khdz(k, jcol)*ws_tnd_rhoinv(k, jcol)
+    ws_tnd_b(k, jcol)=1.+ws_tnd_dtz(k, jcol)*(ws_tnd_khdz(k+1, jcol)+ws_tnd_khdz(k, jcol))*ws_tnd_rhoinv(k, jcol) - &
+       & 0.5*ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*s_aw(k+1)*nonloc
+    ws_tnd_c(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_khdz(k+1, jcol)*ws_tnd_rhoinv(k, jcol) - 0.5*ws_tnd_dtz(k, &
+       & jcol)*ws_tnd_rhoinv(k, jcol)*s_aw(k+1)*nonloc
+    ws_tnd_d(k, jcol)=qni(k)  - ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*s_awqni(k+1)*nonloc
 
     DO k=kts+1,kte-1
-       a(k)=  -dtz(k)*khdz(k)*rhoinv(k)     + 0.5*dtz(k)*rhoinv(k)*s_aw(k)*nonloc
-       b(k)=1.+dtz(k)*(khdz(k)+khdz(k+1))*rhoinv(k) + &
-           &    0.5*dtz(k)*rhoinv(k)*(s_aw(k)-s_aw(k+1))*nonloc
-       c(k)=  -dtz(k)*khdz(k+1)*rhoinv(k) - 0.5*dtz(k)*rhoinv(k)*s_aw(k+1)*nonloc
-       d(k)=qni(k) + dtz(k)*rhoinv(k)*(s_awqni(k)-s_awqni(k+1))*nonloc
+       ws_tnd_a(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_khdz(k, jcol)*ws_tnd_rhoinv(k, jcol)     + 0.5*ws_tnd_dtz(k, &
+          & jcol)*ws_tnd_rhoinv(k, jcol)*s_aw(k)*nonloc
+       ws_tnd_b(k, jcol)=1.+ws_tnd_dtz(k, jcol)*(ws_tnd_khdz(k, jcol)+ws_tnd_khdz(k+1, jcol))*ws_tnd_rhoinv(k, jcol) + &
+           &    0.5*ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*(s_aw(k)-s_aw(k+1))*nonloc
+       ws_tnd_c(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_khdz(k+1, jcol)*ws_tnd_rhoinv(k, jcol) - 0.5*ws_tnd_dtz(k, &
+          & jcol)*ws_tnd_rhoinv(k, jcol)*s_aw(k+1)*nonloc
+       ws_tnd_d(k, jcol)=qni(k) + ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*(s_awqni(k)-s_awqni(k+1))*nonloc
     ENDDO
 
 !! prescribed value
-    a(kte)=0.
-    b(kte)=1.
-    c(kte)=0.
-    d(kte)=qni(kte)
+    ws_tnd_a(kte, jcol)=0.
+    ws_tnd_b(kte, jcol)=1.
+    ws_tnd_c(kte, jcol)=0.
+    ws_tnd_d(kte, jcol)=qni(kte)
 
 !    CALL tridiag(kte,a,b,c,d)
-    CALL tridiag2(kte,a,b,c,d,x)
+    CALL tridiag2(kte,ws_tnd_a(:, jcol),ws_tnd_b(:, jcol),ws_tnd_c(:, jcol),ws_tnd_d(:, jcol),ws_tnd_x(:, jcol), jcol)
 !    CALL tridiag3(kte,a,b,c,d,x)
 
     DO k=kts,kte
        !qni2(k)=d(k-kts+1)
-       qni2(k)=x(k)
+       ws_tnd_qni2(k, jcol)=ws_tnd_x(k, jcol)
     ENDDO
 
 ELSE
-    qni2=qni
+    ws_tnd_qni2(:, jcol)=qni
 ENDIF
 
 !!============================================
@@ -3655,36 +4343,40 @@ ENDIF
 
     k=kts
 
-    a(k)=  -dtz(k)*khdz(k)*rhoinv(k)
-    b(k)=1.+dtz(k)*(khdz(k+1)+khdz(k))*rhoinv(k) - 0.5*dtz(k)*rhoinv(k)*s_aw(k+1)*nonloc
-    c(k)=  -dtz(k)*khdz(k+1)*rhoinv(k)           - 0.5*dtz(k)*rhoinv(k)*s_aw(k+1)*nonloc
-    d(k)=qnc(k)  - dtz(k)*rhoinv(k)*s_awqnc(k+1)*nonloc
+    ws_tnd_a(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_khdz(k, jcol)*ws_tnd_rhoinv(k, jcol)
+    ws_tnd_b(k, jcol)=1.+ws_tnd_dtz(k, jcol)*(ws_tnd_khdz(k+1, jcol)+ws_tnd_khdz(k, jcol))*ws_tnd_rhoinv(k, jcol) - &
+       & 0.5*ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*s_aw(k+1)*nonloc
+    ws_tnd_c(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_khdz(k+1, jcol)*ws_tnd_rhoinv(k, jcol)           - 0.5*ws_tnd_dtz(k, &
+       & jcol)*ws_tnd_rhoinv(k, jcol)*s_aw(k+1)*nonloc
+    ws_tnd_d(k, jcol)=qnc(k)  - ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*s_awqnc(k+1)*nonloc
 
     DO k=kts+1,kte-1
-       a(k)=  -dtz(k)*khdz(k)*rhoinv(k)     + 0.5*dtz(k)*rhoinv(k)*s_aw(k)*nonloc
-       b(k)=1.+dtz(k)*(khdz(k)+khdz(k+1))*rhoinv(k) + &
-           &    0.5*dtz(k)*rhoinv(k)*(s_aw(k)-s_aw(k+1))*nonloc
-       c(k)=  -dtz(k)*khdz(k+1)*rhoinv(k) - 0.5*dtz(k)*rhoinv(k)*s_aw(k+1)*nonloc
-       d(k)=qnc(k) + dtz(k)*rhoinv(k)*(s_awqnc(k)-s_awqnc(k+1))*nonloc
+       ws_tnd_a(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_khdz(k, jcol)*ws_tnd_rhoinv(k, jcol)     + 0.5*ws_tnd_dtz(k, &
+          & jcol)*ws_tnd_rhoinv(k, jcol)*s_aw(k)*nonloc
+       ws_tnd_b(k, jcol)=1.+ws_tnd_dtz(k, jcol)*(ws_tnd_khdz(k, jcol)+ws_tnd_khdz(k+1, jcol))*ws_tnd_rhoinv(k, jcol) + &
+           &    0.5*ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*(s_aw(k)-s_aw(k+1))*nonloc
+       ws_tnd_c(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_khdz(k+1, jcol)*ws_tnd_rhoinv(k, jcol) - 0.5*ws_tnd_dtz(k, &
+          & jcol)*ws_tnd_rhoinv(k, jcol)*s_aw(k+1)*nonloc
+       ws_tnd_d(k, jcol)=qnc(k) + ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*(s_awqnc(k)-s_awqnc(k+1))*nonloc
     ENDDO
 
 !! prescribed value
-    a(kte)=0.
-    b(kte)=1.
-    c(kte)=0.
-    d(kte)=qnc(kte)
+    ws_tnd_a(kte, jcol)=0.
+    ws_tnd_b(kte, jcol)=1.
+    ws_tnd_c(kte, jcol)=0.
+    ws_tnd_d(kte, jcol)=qnc(kte)
 
 !    CALL tridiag(kte,a,b,c,d)
-    CALL tridiag2(kte,a,b,c,d,x)
+    CALL tridiag2(kte,ws_tnd_a(:, jcol),ws_tnd_b(:, jcol),ws_tnd_c(:, jcol),ws_tnd_d(:, jcol),ws_tnd_x(:, jcol), jcol)
 !    CALL tridiag3(kte,a,b,c,d,x)
 
     DO k=kts,kte
        !qnc2(k)=d(k-kts+1)
-       qnc2(k)=x(k)
+       ws_tnd_qnc2(k, jcol)=ws_tnd_x(k, jcol)
     ENDDO
 
 ELSE
-    qnc2=qnc
+    ws_tnd_qnc2(:, jcol)=qnc
 ENDIF
 
 !============================================
@@ -3695,38 +4387,41 @@ IF (bl_mynn_cloudmix .AND. FLAG_QNWFA .AND. &
 
     k=kts
 
-    a(k)=  -dtz(k)*khdz(k)*rhoinv(k)
-    b(k)=1.+dtz(k)*(khdz(k) + khdz(k+1))*rhoinv(k) - &
-           &    0.5*dtz(k)*rhoinv(k)*s_aw(k+1)*nonloc
-    c(k)=  -dtz(k)*khdz(k+1)*rhoinv(k) - 0.5*dtz(k)*rhoinv(k)*s_aw(k+1)*nonloc
-    d(k)=qnwfa(k)  - dtz(k)*rhoinv(k)*s_awqnwfa(k+1)*nonloc
+    ws_tnd_a(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_khdz(k, jcol)*ws_tnd_rhoinv(k, jcol)
+    ws_tnd_b(k, jcol)=1.+ws_tnd_dtz(k, jcol)*(ws_tnd_khdz(k, jcol) + ws_tnd_khdz(k+1, jcol))*ws_tnd_rhoinv(k, jcol) - &
+           &    0.5*ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*s_aw(k+1)*nonloc
+    ws_tnd_c(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_khdz(k+1, jcol)*ws_tnd_rhoinv(k, jcol) - 0.5*ws_tnd_dtz(k, &
+       & jcol)*ws_tnd_rhoinv(k, jcol)*s_aw(k+1)*nonloc
+    ws_tnd_d(k, jcol)=qnwfa(k)  - ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*s_awqnwfa(k+1)*nonloc
 
     DO k=kts+1,kte-1
-       a(k)=  -dtz(k)*khdz(k)*rhoinv(k)     + 0.5*dtz(k)*rhoinv(k)*s_aw(k)*nonloc
-       b(k)=1.+dtz(k)*(khdz(k) + khdz(k+1))*rhoinv(k) + &
-           &    0.5*dtz(k)*rhoinv(k)*(s_aw(k)-s_aw(k+1))*nonloc
-       c(k)=  -dtz(k)*khdz(k+1)*rhoinv(k) - 0.5*dtz(k)*rhoinv(k)*s_aw(k+1)*nonloc
-       d(k)=qnwfa(k) + dtz(k)*rhoinv(k)*(s_awqnwfa(k)-s_awqnwfa(k+1))*nonloc
+       ws_tnd_a(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_khdz(k, jcol)*ws_tnd_rhoinv(k, jcol)     + 0.5*ws_tnd_dtz(k, &
+          & jcol)*ws_tnd_rhoinv(k, jcol)*s_aw(k)*nonloc
+       ws_tnd_b(k, jcol)=1.+ws_tnd_dtz(k, jcol)*(ws_tnd_khdz(k, jcol) + ws_tnd_khdz(k+1, jcol))*ws_tnd_rhoinv(k, jcol) + &
+           &    0.5*ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*(s_aw(k)-s_aw(k+1))*nonloc
+       ws_tnd_c(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_khdz(k+1, jcol)*ws_tnd_rhoinv(k, jcol) - 0.5*ws_tnd_dtz(k, &
+          & jcol)*ws_tnd_rhoinv(k, jcol)*s_aw(k+1)*nonloc
+       ws_tnd_d(k, jcol)=qnwfa(k) + ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*(s_awqnwfa(k)-s_awqnwfa(k+1))*nonloc
     ENDDO
 
 ! prescribed value
-    a(kte)=0.
-    b(kte)=1.
-    c(kte)=0.
-    d(kte)=qnwfa(kte)
+    ws_tnd_a(kte, jcol)=0.
+    ws_tnd_b(kte, jcol)=1.
+    ws_tnd_c(kte, jcol)=0.
+    ws_tnd_d(kte, jcol)=qnwfa(kte)
 
 !    CALL tridiag(kte,a,b,c,d)
-    CALL tridiag2(kte,a,b,c,d,x)
+    CALL tridiag2(kte,ws_tnd_a(:, jcol),ws_tnd_b(:, jcol),ws_tnd_c(:, jcol),ws_tnd_d(:, jcol),ws_tnd_x(:, jcol), jcol)
 !    CALL tridiag3(kte,a,b,c,d,x)
 
     DO k=kts,kte
        !qnwfa2(k)=d(k)
-       qnwfa2(k)=x(k)
+       ws_tnd_qnwfa2(k, jcol)=ws_tnd_x(k, jcol)
     ENDDO
 
 ELSE
     !If not mixing aerosols, set "updated" array equal to original array
-    qnwfa2=qnwfa
+    ws_tnd_qnwfa2(:, jcol)=qnwfa
 ENDIF
 
 !============================================
@@ -3737,38 +4432,41 @@ IF (bl_mynn_cloudmix .AND. FLAG_QNIFA .AND. &
 
    k=kts
 
-    a(k)=  -dtz(k)*khdz(k)*rhoinv(k)
-    b(k)=1.+dtz(k)*(khdz(k) + khdz(k+1))*rhoinv(k) - &
-           &    0.5*dtz(k)*rhoinv(k)*s_aw(k+1)*nonloc
-    c(k)=  -dtz(k)*khdz(k+1)*rhoinv(k) - 0.5*dtz(k)*rhoinv(k)*s_aw(k+1)*nonloc
-    d(k)=qnifa(k)  - dtz(k)*rhoinv(k)*s_awqnifa(k+1)*nonloc
+    ws_tnd_a(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_khdz(k, jcol)*ws_tnd_rhoinv(k, jcol)
+    ws_tnd_b(k, jcol)=1.+ws_tnd_dtz(k, jcol)*(ws_tnd_khdz(k, jcol) + ws_tnd_khdz(k+1, jcol))*ws_tnd_rhoinv(k, jcol) - &
+           &    0.5*ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*s_aw(k+1)*nonloc
+    ws_tnd_c(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_khdz(k+1, jcol)*ws_tnd_rhoinv(k, jcol) - 0.5*ws_tnd_dtz(k, &
+       & jcol)*ws_tnd_rhoinv(k, jcol)*s_aw(k+1)*nonloc
+    ws_tnd_d(k, jcol)=qnifa(k)  - ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*s_awqnifa(k+1)*nonloc
 
     DO k=kts+1,kte-1
-       a(k)=  -dtz(k)*khdz(k)*rhoinv(k)     + 0.5*dtz(k)*rhoinv(k)*s_aw(k)*nonloc
-       b(k)=1.+dtz(k)*(khdz(k) + khdz(k+1))*rhoinv(k) + &
-           &    0.5*dtz(k)*rhoinv(k)*(s_aw(k)-s_aw(k+1))*nonloc
-       c(k)=  -dtz(k)*khdz(k+1)*rhoinv(k) - 0.5*dtz(k)*rhoinv(k)*s_aw(k+1)*nonloc
-       d(k)=qnifa(k) + dtz(k)*rhoinv(k)*(s_awqnifa(k)-s_awqnifa(k+1))*nonloc
+       ws_tnd_a(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_khdz(k, jcol)*ws_tnd_rhoinv(k, jcol)     + 0.5*ws_tnd_dtz(k, &
+          & jcol)*ws_tnd_rhoinv(k, jcol)*s_aw(k)*nonloc
+       ws_tnd_b(k, jcol)=1.+ws_tnd_dtz(k, jcol)*(ws_tnd_khdz(k, jcol) + ws_tnd_khdz(k+1, jcol))*ws_tnd_rhoinv(k, jcol) + &
+           &    0.5*ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*(s_aw(k)-s_aw(k+1))*nonloc
+       ws_tnd_c(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_khdz(k+1, jcol)*ws_tnd_rhoinv(k, jcol) - 0.5*ws_tnd_dtz(k, &
+          & jcol)*ws_tnd_rhoinv(k, jcol)*s_aw(k+1)*nonloc
+       ws_tnd_d(k, jcol)=qnifa(k) + ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*(s_awqnifa(k)-s_awqnifa(k+1))*nonloc
     ENDDO
 
 ! prescribed value
-    a(kte)=0.
-    b(kte)=1.
-    c(kte)=0.
-    d(kte)=qnifa(kte)
+    ws_tnd_a(kte, jcol)=0.
+    ws_tnd_b(kte, jcol)=1.
+    ws_tnd_c(kte, jcol)=0.
+    ws_tnd_d(kte, jcol)=qnifa(kte)
 
 !    CALL tridiag(kte,a,b,c,d)
-    CALL tridiag2(kte,a,b,c,d,x)
+    CALL tridiag2(kte,ws_tnd_a(:, jcol),ws_tnd_b(:, jcol),ws_tnd_c(:, jcol),ws_tnd_d(:, jcol),ws_tnd_x(:, jcol), jcol)
 !    CALL tridiag3(kte,a,b,c,d,x)
 
     DO k=kts,kte
        !qnifa2(k)=d(k-kts+1)
-       qnifa2(k)=x(k)
+       ws_tnd_qnifa2(k, jcol)=ws_tnd_x(k, jcol)
     ENDDO
 
 ELSE
     !If not mixing aerosols, set "updated" array equal to original array
-    qnifa2=qnifa
+    ws_tnd_qnifa2(:, jcol)=qnifa
 ENDIF
 
 !============================================
@@ -3779,38 +4477,41 @@ IF (bl_mynn_cloudmix .AND. FLAG_QNBCA .AND. &
 
    k=kts
 
-    a(k)=  -dtz(k)*khdz(k)*rhoinv(k)
-    b(k)=1.+dtz(k)*(khdz(k) + khdz(k+1))*rhoinv(k) - &
-           &    0.5*dtz(k)*rhoinv(k)*s_aw(k+1)*nonloc
-    c(k)=  -dtz(k)*khdz(k+1)*rhoinv(k) - 0.5*dtz(k)*rhoinv(k)*s_aw(k+1)*nonloc
-    d(k)=qnbca(k)  - dtz(k)*rhoinv(k)*s_awqnbca(k+1)*nonloc
+    ws_tnd_a(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_khdz(k, jcol)*ws_tnd_rhoinv(k, jcol)
+    ws_tnd_b(k, jcol)=1.+ws_tnd_dtz(k, jcol)*(ws_tnd_khdz(k, jcol) + ws_tnd_khdz(k+1, jcol))*ws_tnd_rhoinv(k, jcol) - &
+           &    0.5*ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*s_aw(k+1)*nonloc
+    ws_tnd_c(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_khdz(k+1, jcol)*ws_tnd_rhoinv(k, jcol) - 0.5*ws_tnd_dtz(k, &
+       & jcol)*ws_tnd_rhoinv(k, jcol)*s_aw(k+1)*nonloc
+    ws_tnd_d(k, jcol)=qnbca(k)  - ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*s_awqnbca(k+1)*nonloc
 
     DO k=kts+1,kte-1
-       a(k)=  -dtz(k)*khdz(k)*rhoinv(k)     + 0.5*dtz(k)*rhoinv(k)*s_aw(k)*nonloc
-       b(k)=1.+dtz(k)*(khdz(k) + khdz(k+1))*rhoinv(k) + &
-           &    0.5*dtz(k)*rhoinv(k)*(s_aw(k)-s_aw(k+1))*nonloc
-       c(k)=  -dtz(k)*khdz(k+1)*rhoinv(k) - 0.5*dtz(k)*rhoinv(k)*s_aw(k+1)*nonloc
-       d(k)=qnbca(k) + dtz(k)*rhoinv(k)*(s_awqnbca(k)-s_awqnbca(k+1))*nonloc
+       ws_tnd_a(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_khdz(k, jcol)*ws_tnd_rhoinv(k, jcol)     + 0.5*ws_tnd_dtz(k, &
+          & jcol)*ws_tnd_rhoinv(k, jcol)*s_aw(k)*nonloc
+       ws_tnd_b(k, jcol)=1.+ws_tnd_dtz(k, jcol)*(ws_tnd_khdz(k, jcol) + ws_tnd_khdz(k+1, jcol))*ws_tnd_rhoinv(k, jcol) + &
+           &    0.5*ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*(s_aw(k)-s_aw(k+1))*nonloc
+       ws_tnd_c(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_khdz(k+1, jcol)*ws_tnd_rhoinv(k, jcol) - 0.5*ws_tnd_dtz(k, &
+          & jcol)*ws_tnd_rhoinv(k, jcol)*s_aw(k+1)*nonloc
+       ws_tnd_d(k, jcol)=qnbca(k) + ws_tnd_dtz(k, jcol)*ws_tnd_rhoinv(k, jcol)*(s_awqnbca(k)-s_awqnbca(k+1))*nonloc
     ENDDO
 
 ! prescribed value
-    a(kte)=0.
-    b(kte)=1.
-    c(kte)=0.
-    d(kte)=qnbca(kte)
+    ws_tnd_a(kte, jcol)=0.
+    ws_tnd_b(kte, jcol)=1.
+    ws_tnd_c(kte, jcol)=0.
+    ws_tnd_d(kte, jcol)=qnbca(kte)
 
 !    CALL tridiag(kte,a,b,c,d)
-   CALL tridiag2(kte,a,b,c,d,x)
+   CALL tridiag2(kte,ws_tnd_a(:, jcol),ws_tnd_b(:, jcol),ws_tnd_c(:, jcol),ws_tnd_d(:, jcol),ws_tnd_x(:, jcol), jcol)
 !    CALL tridiag3(kte,a,b,c,d,x)
 
     DO k=kts,kte
        !qnbca2(k)=d(k-kts+1)
-       qnbca2(k)=x(k)
+       ws_tnd_qnbca2(k, jcol)=ws_tnd_x(k, jcol)
     ENDDO
 
 ELSE
     !If not mixing aerosols, set "updated" array equal to original array
-    qnbca2=qnbca
+    ws_tnd_qnbca2(:, jcol)=qnbca
 ENDIF
 
 !============================================
@@ -3820,31 +4521,31 @@ IF (FLAG_OZONE) THEN
     k=kts
 
 !rho-weighted:
-    a(k)=  -dtz(k)*khdz(k)*rhoinv(k)
-    b(k)=1.+dtz(k)*(khdz(k+1)+khdz(k))*rhoinv(k)
-    c(k)=  -dtz(k)*khdz(k+1)*rhoinv(k)
-    d(k)=ozone(k)
+    ws_tnd_a(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_khdz(k, jcol)*ws_tnd_rhoinv(k, jcol)
+    ws_tnd_b(k, jcol)=1.+ws_tnd_dtz(k, jcol)*(ws_tnd_khdz(k+1, jcol)+ws_tnd_khdz(k, jcol))*ws_tnd_rhoinv(k, jcol)
+    ws_tnd_c(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_khdz(k+1, jcol)*ws_tnd_rhoinv(k, jcol)
+    ws_tnd_d(k, jcol)=ozone(k)
 
     DO k=kts+1,kte-1
-       a(k)=  -dtz(k)*khdz(k)*rhoinv(k)
-       b(k)=1.+dtz(k)*(khdz(k)+khdz(k+1))*rhoinv(k)
-       c(k)=  -dtz(k)*khdz(k+1)*rhoinv(k)
-       d(k)=ozone(k)
+       ws_tnd_a(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_khdz(k, jcol)*ws_tnd_rhoinv(k, jcol)
+       ws_tnd_b(k, jcol)=1.+ws_tnd_dtz(k, jcol)*(ws_tnd_khdz(k, jcol)+ws_tnd_khdz(k+1, jcol))*ws_tnd_rhoinv(k, jcol)
+       ws_tnd_c(k, jcol)=  -ws_tnd_dtz(k, jcol)*ws_tnd_khdz(k+1, jcol)*ws_tnd_rhoinv(k, jcol)
+       ws_tnd_d(k, jcol)=ozone(k)
     ENDDO
 
 ! prescribed value                                                                                                           
-    a(kte)=0.
-    b(kte)=1.
-    c(kte)=0.
-    d(kte)=ozone(kte)
+    ws_tnd_a(kte, jcol)=0.
+    ws_tnd_b(kte, jcol)=1.
+    ws_tnd_c(kte, jcol)=0.
+    ws_tnd_d(kte, jcol)=ozone(kte)
 
 !    CALL tridiag(kte,a,b,c,d)
-    CALL tridiag2(kte,a,b,c,d,x)
+    CALL tridiag2(kte,ws_tnd_a(:, jcol),ws_tnd_b(:, jcol),ws_tnd_c(:, jcol),ws_tnd_d(:, jcol),ws_tnd_x(:, jcol), jcol)
 !    CALL tridiag3(kte,a,b,c,d,x)
 
     DO k=kts,kte
        !ozone2(k)=d(k-kts+1)
-       dozone(k)=(x(k)-ozone(k))/delt
+       dozone(k)=(ws_tnd_x(k, jcol)-ozone(k))/delt
     ENDDO
 ELSE
     dozone(:)=0.0
@@ -3862,7 +4563,7 @@ ENDIF
            &             + xlscp/exner(k)*sqi(k)
 
          t  = th_new*exner(k)
-         qsat = qsat_blend(t,t0c,tice,p(k))
+         qsat = qsat_blend_b(t,t0c,tice,p(k))
          !SATURATED VAPOR PRESSURE
          !esat=esat_blend(t,t0c,tice)
          !SATURATED SPECIFIC HUMIDITY
@@ -3870,16 +4571,16 @@ ENDIF
          !qsl=ep_2*esat/max(1.e-4,(p(k)-ep_3*esat))
 
          IF (sqc(k) > 0.0 .or. sqi(k) > 0.0) THEN !initially saturated
-            sqv2(k) = MIN(sqw2(k),qsat)
+            ws_tnd_sqv2(k, jcol) = MIN(ws_tnd_sqw2(k, jcol),qsat)
             portion_qc = sqc(k)/(sqc(k) + sqi(k))
             portion_qi = sqi(k)/(sqc(k) + sqi(k))
-            condensate = MAX(sqw2(k) - qsat, 0.0)
-            sqc2(k) = condensate*portion_qc
-            sqi2(k) = condensate*portion_qi
+            condensate = MAX(ws_tnd_sqw2(k, jcol) - qsat, 0.0)
+            ws_tnd_sqc2(k, jcol) = condensate*portion_qc
+            ws_tnd_sqi2(k, jcol) = condensate*portion_qi
          ELSE                     ! initially unsaturated -----
-            sqv2(k) = sqw2(k)     ! let microphys decide what to do
-            sqi2(k) = 0.0         ! if sqw2 > qsat 
-            sqc2(k) = 0.0
+            ws_tnd_sqv2(k, jcol) = ws_tnd_sqw2(k, jcol)     ! let microphys decide what to do
+            ws_tnd_sqi2(k, jcol) = 0.0         ! if sqw2 > qsat 
+            ws_tnd_sqc2(k, jcol) = 0.0
          ENDIF
       ENDDO
    ENDIF
@@ -3889,7 +4590,7 @@ ENDIF
     ! WATER VAPOR TENDENCY
     !=====================
     DO k=kts,kte
-       Dqv(k)=(sqv2(k) - sqv(k))/delt
+       Dqv(k)=(ws_tnd_sqv2(k, jcol) - sqv(k))/delt
        !if (sqv2(k) < 0.0)print*,"neg qv:",sqv2(k),k
     ENDDO
 
@@ -3900,7 +4601,7 @@ ENDIF
       !print*,"FLAG_QC:",FLAG_QC
       IF (FLAG_QC) THEN
          DO k=kts,kte
-            Dqc(k)=(sqc2(k) - sqc(k))/delt
+            Dqc(k)=(ws_tnd_sqc2(k, jcol) - sqc(k))/delt
             !if (sqc2(k) < 0.0)print*,"neg qc:",sqc2(k),k
          ENDDO
       ELSE
@@ -3914,7 +4615,7 @@ ENDIF
       !===================
       IF (FLAG_QNC .AND. bl_mynn_mixscalars) THEN
          DO k=kts,kte
-           Dqnc(k) = (qnc2(k)-qnc(k))/delt
+           Dqnc(k) = (ws_tnd_qnc2(k, jcol)-qnc(k))/delt
            !IF(Dqnc(k)*delt + qnc(k) < 0.)Dqnc(k)=-qnc(k)/delt
          ENDDO 
       ELSE
@@ -3928,7 +4629,7 @@ ENDIF
       !===================
       IF (FLAG_QI) THEN
          DO k=kts,kte
-           Dqi(k)=(sqi2(k) - sqi(k))/delt
+           Dqi(k)=(ws_tnd_sqi2(k, jcol) - sqi(k))/delt
            !if (sqi2(k) < 0.0)print*,"neg qi:",sqi2(k),k
          ENDDO
       ELSE
@@ -3942,7 +4643,7 @@ ENDIF
       !===================
       IF (.false.) THEN !disabled
          DO k=kts,kte
-           Dqs(k)=(sqs2(k) - sqs(k))/delt
+           Dqs(k)=(ws_tnd_sqs2(k, jcol) - sqs(k))/delt
          ENDDO
       ELSE
          DO k=kts,kte
@@ -3955,7 +4656,7 @@ ENDIF
       !===================
       IF (FLAG_QNI .AND. bl_mynn_mixscalars) THEN
          DO k=kts,kte
-           Dqni(k)=(qni2(k)-qni(k))/delt
+           Dqni(k)=(ws_tnd_qni2(k, jcol)-qni(k))/delt
            !IF(Dqni(k)*delt + qni(k) < 0.)Dqni(k)=-qni(k)/delt
          ENDDO
       ELSE
@@ -3975,8 +4676,8 @@ ENDIF
     ENDIF
 
     !ensure non-negative moist species
-    CALL moisture_check(kte, delt, delp, exner,        &
-                        sqv2, sqc2, sqi2, sqs2, thl,   &
+    CALL moisture_check(kte, delt, ws_tnd_delp(:, jcol), exner,        &
+                        ws_tnd_sqv2(:, jcol), ws_tnd_sqc2(:, jcol), ws_tnd_sqi2(:, jcol), ws_tnd_sqs2(:, jcol), thl,   &
                         dqv, dqc, dqi, dqs, dth        )
 
     !=====================
@@ -3993,8 +4694,8 @@ ENDIF
     !===================
     IF (FLAG_QI) THEN
       DO k=kts,kte
-         Dth(k)=(thl(k) + xlvcp/exner(k)*sqc2(k)          &
-           &            + xlscp/exner(k)*(sqi2(k)+sqs(k)) &
+         Dth(k)=(thl(k) + xlvcp/exner(k)*ws_tnd_sqc2(k, jcol)          &
+           &            + xlscp/exner(k)*(ws_tnd_sqi2(k, jcol)+sqs(k)) &
            &            - th(k))/delt
          !Use form from Tripoli and Cotton (1981) with their
          !suggested min temperature to improve accuracy:
@@ -4004,7 +4705,7 @@ ENDIF
       ENDDO
     ELSE
       DO k=kts,kte
-         Dth(k)=(thl(k)+xlvcp/exner(k)*sqc2(k) - th(k))/delt
+         Dth(k)=(thl(k)+xlvcp/exner(k)*ws_tnd_sqc2(k, jcol) - th(k))/delt
          !Use form from Tripoli and Cotton (1981) with their
          !suggested min temperature to improve accuracy.
          !Dth(k)=(thl(k)*(1.+ xlvcp/MAX(tk(k),TKmin)*sqc(k))  &
@@ -4021,11 +4722,11 @@ ENDIF
           !=====================
           ! WATER-friendly aerosols
           !=====================
-          Dqnwfa(k)=(qnwfa2(k) - qnwfa(k))/delt
+          Dqnwfa(k)=(ws_tnd_qnwfa2(k, jcol) - qnwfa(k))/delt
           !=====================
           ! Ice-friendly aerosols
           !=====================
-          Dqnifa(k)=(qnifa2(k) - qnifa(k))/delt
+          Dqnifa(k)=(ws_tnd_qnifa2(k, jcol) - qnifa(k))/delt
        ENDDO
     ELSE
        DO k=kts,kte
@@ -4039,7 +4740,7 @@ ENDIF
     !========================
     IF (FLAG_QNBCA .AND. bl_mynn_mixscalars) THEN
        DO k=kts,kte
-          Dqnbca(k)=(qnbca2(k) - qnbca(k))/delt
+          Dqnbca(k)=(ws_tnd_qnbca2(k, jcol) - qnbca(k))/delt
        ENDDO
     ELSE
        DO k=kts,kte
@@ -4063,24 +4764,28 @@ ENDIF
           tk2  = th2*exner(k)
           if (wsp2 > 200. .or. tk2 > 360. .or. tk2 < 160.) then
              problem = .true.
+#ifndef _OPENACC
              print*,"Outgoing problem at: k=",k
              print*," incoming wsp=",wsp," outgoing wsp=",wsp2
              print*," incoming T=",th(k)*exner(k),"outgoing T:",tk2
              print*," du=",du(k)*delt," dv=",dv(k)*delt," dth=",dth(k)*delt
-             print*," km=",kmdz(k)*dz(k)," kh=",khdz(k)*dz(k)
+             print*," km=",ws_tnd_kmdz(k, jcol)*dz(k)," kh=",ws_tnd_khdz(k, jcol)*dz(k)
              print*," u*=",ust," wspd=",wspd,"rhosfc=",rhosfc
              print*," LH=",flq*rhosfc*1004.," HFX=",flt*rhosfc*1004.
-             print*," drag term=",ust**2/wspd*dtz(k)*rhosfc/rho(kts)
+             print*," drag term=",ust**2/wspd*ws_tnd_dtz(k, jcol)*rhosfc/rho(kts)
+#endif
              kproblem = k
           endif
        enddo
        if (problem) then
+#ifndef _OPENACC
           print*,"==thl:",thl(max(kproblem-3,1):min(kproblem+3,kte))
-          print*,"===qv:",sqv2(max(kproblem-3,1):min(kproblem+3,kte))
-          print*,"===qc:",sqc2(max(kproblem-3,1):min(kproblem+3,kte))
-          print*,"===qi:",sqi2(max(kproblem-3,1):min(kproblem+3,kte))
+          print*,"===qv:",ws_tnd_sqv2(max(kproblem-3,1):min(kproblem+3,kte), jcol)
+          print*,"===qc:",ws_tnd_sqc2(max(kproblem-3,1):min(kproblem+3,kte), jcol)
+          print*,"===qi:",ws_tnd_sqi2(max(kproblem-3,1):min(kproblem+3,kte), jcol)
           print*,"====u:",u(max(kproblem-3,1):min(kproblem+3,kte))
           print*,"====v:",v(max(kproblem-3,1):min(kproblem+3,kte))
+#endif
        endif
     endif
 
@@ -4110,6 +4815,7 @@ ENDIF
   ! applying corresponding input tendencies and corrective tendencies.
 
     implicit none
+    !$acc routine seq
     integer,         intent(in)     :: kte
     real(kind_phys), intent(in)     :: delt
     real(kind_phys), dimension(kte), intent(in)     :: dp, exner
@@ -4195,6 +4901,7 @@ ENDIF
        enh_mix, smoke_dbg                 )
 
 !-------------------------------------------------------------------
+    !$acc routine seq
     integer, intent(in) :: kts,kte
     real(kind_phys), dimension(kts:kte), intent(in)    :: dfh,dz,tcd,qcd
     real(kind_phys), dimension(kts:kte), intent(inout) :: rho
@@ -4218,7 +4925,7 @@ ENDIF
     integer :: k,kk,kmaxfire                         ! JLS 12/21/21
     integer :: ic  ! Chemical array loop index
     
-    integer, SAVE :: icall
+    integer :: icall   ! unused (was SAVE; no SAVE variables in device code)
 
     real(kind_phys), dimension(kts:kte) :: rhoinv
     real(kind_phys), dimension(kts:kte+1) :: rhoz,khdz
@@ -4318,6 +5025,7 @@ ENDIF
 
 !-------------------------------------------------------------------
 
+    !$acc routine seq
     integer , intent(in) :: kts,kte
 
     real(kind_phys), dimension(KtS:KtE), intent(in) :: dz,dfm,dfh
@@ -4351,6 +5059,7 @@ ENDIF
     
 !-------------------------------------------------------------------
 
+    !$acc routine seq
     integer, intent(in):: n
     real(kind_phys), dimension(n), intent(in) :: a,b
     real(kind_phys), dimension(n), intent(inout) :: c,d
@@ -4377,7 +5086,7 @@ ENDIF
 
 ! ==================================================================
 !>\ingroup gsd_mynn_edmf
-      subroutine tridiag2(n,a,b,c,d,x)
+      subroutine tridiag2(n,a,b,c,d,x, jcol)
       implicit none
 !      a - sub-diagonal (means it is the diagonal below the main diagonal)
 !      b - the main diagonal
@@ -4386,27 +5095,28 @@ ENDIF
 !      x - the answer
 !      n - number of unknowns (levels)
 
+    !$acc routine seq
+      integer, intent(in) :: jcol   ! column slice of the workspace
         integer,intent(in) :: n
         real(kind_phys), dimension(n), intent(in) :: a,b,c,d
         real(kind_phys), dimension(n), intent(out):: x
-        real(kind_phys), dimension(n)  :: cp,dp
         real(kind_phys):: m
         integer :: i
 
         ! initialize c-prime and d-prime
-        cp(1) = c(1)/b(1)
-        dp(1) = d(1)/b(1)
+        ws_td2_cp(1, jcol) = c(1)/b(1)
+        ws_td2_dp(1, jcol) = d(1)/b(1)
         ! solve for vectors c-prime and d-prime
         do i = 2,n
-           m = b(i)-cp(i-1)*a(i)
-           cp(i) = c(i)/m
-           dp(i) = (d(i)-dp(i-1)*a(i))/m
+           m = b(i)-ws_td2_cp(i-1, jcol)*a(i)
+           ws_td2_cp(i, jcol) = c(i)/m
+           ws_td2_dp(i, jcol) = (d(i)-ws_td2_dp(i-1, jcol)*a(i))/m
         enddo
         ! initialize x
-        x(n) = dp(n)
+        x(n) = ws_td2_dp(n, jcol)
         ! solve for x from the vectors c-prime and d-prime
         do i = n-1, 1, -1
-           x(i) = dp(i)-cp(i)*x(i+1)
+           x(i) = ws_td2_dp(i, jcol)-ws_td2_cp(i, jcol)*x(i+1)
         end do
 
     end subroutine tridiag2
@@ -4427,6 +5137,7 @@ ENDIF
 !ccccccccccccccccccccccccccccccc                                                                   
 
        implicit none
+    !$acc routine seq
         integer,intent(in)   :: kte
         integer, parameter   :: kts=1
         real(kind_phys), dimension(kte) :: a,b,c,d
@@ -4491,6 +5202,7 @@ ENDIF
     !value could be found to work best in all conditions.
     !---------------------------------------------------------------
 
+    !$acc routine seq
     integer,intent(in) :: KTS,KTE
 
 #ifdef HARDCODE_VERTICAL
@@ -4591,7 +5303,7 @@ ENDIF
     PBLH_TKE = MIN(PBLH_TKE,zi+350.)
     PBLH_TKE = MAX(PBLH_TKE,MAX(zi-350.,10.))
 
-    wt=.5*TANH((zi - sbl_lim)/sbl_damp) + .5
+    wt=.5*tanh_mynn((zi - sbl_lim)/sbl_damp) + .5
     IF (maxqke <= 0.05) THEN
        !Cold pool situation - default to theta_v-based def
     ELSE
@@ -4674,9 +5386,11 @@ ENDIF
             ! output info
                  & maxwidth,ktop,maxmf,ztop,    &
             ! inputs for stochastic perturbations
-                 & spp_pbl,rstoch_col           )
+                 & spp_pbl,rstoch_col           , jcol)
 
   ! inputs:
+    !$acc routine seq
+    integer, intent(in) :: jcol   ! column slice of the workspace
      integer, intent(in) :: ii
      integer, intent(in) :: KTS,KTE,KPBL
      logical, intent(in) :: momentum_opt,scalar_opt,tke_opt
@@ -4702,15 +5416,12 @@ ENDIF
      real(kind_phys),dimension(kts:kte), intent(out) :: edmf_a,edmf_w, &
                       & edmf_qt,edmf_thl,edmf_ent,edmf_qc
      !add one local edmf variable:
-     real(kind_phys),dimension(kts:kte) :: edmf_th
   ! output
      integer, intent(out) :: ktop
      real(kind_phys), intent(out) :: maxmf,ztop,maxwidth
   ! outputs - variables needed for solver
-     real(kind_phys),dimension(kts:kte+1) :: s_aw,                     & !sum ai*rho*wis_awphi
-          &s_awthl,s_awqt,s_awqv,s_awqc,s_awqnc,s_awqni,               &
-          &s_awqnwfa,s_awqnifa,s_awqnbca,s_awu,s_awv,                  &
-          &s_awqke,s_aw2
+     real(kind_phys),dimension(kts:kte+1) :: s_aw, s_awthl, s_awqt, s_awqv, s_awqc, s_awqnc, &
+        s_awqni, s_awqnwfa, s_awqnifa, s_awqnbca, s_awu, s_awv, s_awqke
 
      real(kind_phys),dimension(kts:kte), intent(inout) ::              &
           &qc_bl1d,cldfra_bl1d,qc_bl1d_old,cldfra_bl1d_old
@@ -4721,13 +5432,7 @@ ENDIF
   !------------- local variables -------------------
   ! updraft properties defined on interfaces (k=1 is the top of the
   ! first model layer
-     real(kind_phys),dimension(kts:kte+1,1:NUP) ::                     &
-          &UPW,UPTHL,UPQT,UPQC,UPQV,                                   &
-          &UPA,UPU,UPV,UPTHV,UPQKE,UPQNC,                              &
-          &UPQNI,UPQNWFA,UPQNIFA,UPQNBCA
   ! entrainment variables
-     real(kind_phys),dimension(kts:kte,1:NUP) :: ENT,ENTf
-     integer,dimension(kts:kte,1:NUP)         :: ENTi
   ! internal variables
      integer :: K,I,k50
      real(kind_phys):: fltv2,wstar,qstar,thstar,sigmaW,sigmaQT,        &
@@ -4765,10 +5470,7 @@ ENDIF
      integer, intent(in) :: nchem
      real(kind_phys),dimension(:, :) :: chem1
      real(kind_phys),dimension(kts:kte+1, nchem) :: s_awchem
-     real(kind_phys),dimension(nchem) :: chemn
-     real(kind_phys),dimension(kts:kte+1,1:NUP, nchem) :: UPCHEM
      integer :: ic
-     real(kind_phys),dimension(kts:kte+1, nchem) :: edmf_chem
      logical, intent(in) :: mix_chem
 
   !JOE: add declaration of ERF
@@ -4784,7 +5486,6 @@ ENDIF
    real(kind_phys), parameter :: cf_thresh = 0.5 ! only overwrite stratus CF less than this value
 
   ! Variables for plume interpolation/saturation check
-   real(kind_phys),dimension(kts:kte) :: exneri,dzi,rhoz
    real(kind_phys):: THp, QTp, QCp, QCs, esat, qsl
    real(kind_phys):: csigma,acfac,ac_wsp
 
@@ -4800,11 +5501,8 @@ ENDIF
                                        ! over land (decrease maxMF by 10-20%), but no impact over water.
 
    !Subsidence
-   real(kind_phys),dimension(kts:kte) :: sub_thl,sub_sqv,sub_u,sub_v,  &  !tendencies due to subsidence
-                      det_thl,det_sqv,det_sqc,det_u,det_v,             &  !tendencied due to detrainment
-                 envm_a,envm_w,envm_thl,envm_sqv,envm_sqc,             &
-                                       envm_u,envm_v  !environmental variables defined at middle of layer
-   real(kind_phys),dimension(kts:kte+1) ::  envi_a,envi_w        !environmental variables defined at model interface
+   real(kind_phys),dimension(kts:kte) :: sub_thl, sub_sqv, sub_u, sub_v, det_thl, det_sqv, det_sqc, &
+      det_u, det_v
    real(kind_phys):: temp,sublim,qc_ent,qv_ent,qt_ent,thl_ent,detrate, &
            detrateUV,oow,exc_fac,aratio,detturb,qc_grid,qc_sgs,        &
            qc_plume,exc_heat,exc_moist,tk_int,tvs
@@ -4833,26 +5531,26 @@ ENDIF
 !     print *,'pblh',pblh
 
 ! Initialize individual updraft properties
-  UPW=0.
-  UPTHL=0.
-  UPTHV=0.
-  UPQT=0.
-  UPA=0.
-  UPU=0.
-  UPV=0.
-  UPQC=0.
-  UPQV=0.
-  UPQKE=0.
-  UPQNC=0.
-  UPQNI=0.
-  UPQNWFA=0.
-  UPQNIFA=0.
-  UPQNBCA=0.
+  ws_mf_upw(:,:, jcol)=0.
+  ws_mf_upthl(:,:, jcol)=0.
+  ws_mf_upthv(:,:, jcol)=0.
+  ws_mf_upqt(:,:, jcol)=0.
+  ws_mf_upa(:,:, jcol)=0.
+  ws_mf_upu(:,:, jcol)=0.
+  ws_mf_upv(:,:, jcol)=0.
+  ws_mf_upqc(:,:, jcol)=0.
+  ws_mf_upqv(:,:, jcol)=0.
+  ws_mf_upqke(:,:, jcol)=0.
+  ws_mf_upqnc(:,:, jcol)=0.
+  ws_mf_upqni(:,:, jcol)=0.
+  ws_mf_upqnwfa(:,:, jcol)=0.
+  ws_mf_upqnifa(:,:, jcol)=0.
+  ws_mf_upqnbca(:,:, jcol)=0.
   if ( mix_chem ) then
-     UPCHEM(kts:kte+1,1:NUP,1:nchem)=0.0
+     ws_mf_upchem(kts:kte+1,1:NUP,1:nchem, jcol)=0.0
   endif
 
-  ENT=0.001
+  ws_mf_ent(:,:, jcol)=0.001
 ! Initialize mean updraft properties
   edmf_a  =0.
   edmf_w  =0.
@@ -4861,7 +5559,7 @@ ENDIF
   edmf_ent=0.
   edmf_qc =0.
   if ( mix_chem ) then
-     edmf_chem(kts:kte+1,1:nchem) = 0.0
+     ws_mf_edmf_chem(kts:kte+1,1:nchem, jcol) = 0.0
   endif
 
 ! Initialize the variables needed for implicit solver
@@ -4974,9 +5672,9 @@ ENDIF
     !Note: area fraction (acfac) is modified below
   ! Criteria (5) - only a function of flt (not fltv)
     if ((landsea-1.5).LT.0) then  !land
-      width_flx = MAX(MIN(1000.*(0.6*tanh((fltv - 0.040)/0.04) + .5),1000._kind_phys), 0._kind_phys)
+      width_flx = MAX(MIN(1000.*(0.6*tanh_mynn((fltv - 0.040)/0.04) + .5),1000._kind_phys), 0._kind_phys)
     else                          !water
-      width_flx = MAX(MIN(1000.*(0.6*tanh((fltv - 0.007)/0.02) + .5),1000._kind_phys), 0._kind_phys)
+      width_flx = MAX(MIN(1000.*(0.6*tanh_mynn((fltv - 0.007)/0.02) + .5),1000._kind_phys), 0._kind_phys)
     endif
     maxwidth = MIN(maxwidth, width_flx)
     minwidth = lmin
@@ -5010,9 +5708,9 @@ if ( fltv2 > 0.002 .AND. (maxwidth > minwidth) .AND. superadiabatic) then
 
     ! Make updraft area (UPA) a function of the buoyancy flux
     if ((landsea-1.5).LT.0) then  !land
-       acfac = .5*tanh((fltv2 - 0.02)/0.05) + .5
+       acfac = .5*tanh_mynn((fltv2 - 0.02)/0.05) + .5
     else                          !water
-       acfac = .5*tanh((fltv2 - 0.01)/0.03) + .5
+       acfac = .5*tanh_mynn((fltv2 - 0.01)/0.03) + .5
     endif
     !add a windspeed-dependent adjustment to acfac that tapers off
     !the mass-flux scheme linearly above sfc wind speeds of 10 m/s.
@@ -5031,10 +5729,10 @@ if ( fltv2 > 0.002 .AND. (maxwidth > minwidth) .AND. superadiabatic) then
        ! diameter of plume
        l  = minwidth + dl*real(i-1)
        N  = C*l**d                          ! number density of plume n
-       UPA(1,i) = N*l*l/(dx*dx) * dl        ! fractional area of plume n
+       ws_mf_upa(1,i, jcol) = N*l*l/(dx*dx) * dl        ! fractional area of plume n
 
-       UPA(1,i) = UPA(1,i)*acfac
-       An2 = An2 + UPA(1,i)                 ! total fractional area of all plumes
+       ws_mf_upa(1,i, jcol) = ws_mf_upa(1,i, jcol)*acfac
+       An2 = An2 + ws_mf_upa(1,i, jcol)                 ! total fractional area of all plumes
        !print*," plume size=",l,"; area=",UPA(1,I),"; total=",An2
     end do
 
@@ -5082,49 +5780,49 @@ if ( fltv2 > 0.002 .AND. (maxwidth > minwidth) .AND. superadiabatic) then
        wlv=wmin+(wmax-wmin)/NUP2*(i-1)
 
        !SURFACE UPDRAFT VERTICAL VELOCITY
-       UPW(1,I)=wmin + real(i)/real(NUP)*(wmax-wmin)
-       UPU(1,I)=(U(KTS)*DZ(KTS+1)+U(KTS+1)*DZ(KTS))/(DZ(KTS)+DZ(KTS+1))
-       UPV(1,I)=(V(KTS)*DZ(KTS+1)+V(KTS+1)*DZ(KTS))/(DZ(KTS)+DZ(KTS+1))
-       UPQC(1,I)=0.0
+       ws_mf_upw(1,I, jcol)=wmin + real(i)/real(NUP)*(wmax-wmin)
+       ws_mf_upu(1,I, jcol)=(U(KTS)*DZ(KTS+1)+U(KTS+1)*DZ(KTS))/(DZ(KTS)+DZ(KTS+1))
+       ws_mf_upv(1,I, jcol)=(V(KTS)*DZ(KTS+1)+V(KTS+1)*DZ(KTS))/(DZ(KTS)+DZ(KTS+1))
+       ws_mf_upqc(1,I, jcol)=0.0
        !UPQC(1,I)=(QC(KTS)*DZ(KTS+1)+QC(KTS+1)*DZ(KTS))/(DZ(KTS)+DZ(KTS+1))
 
-       exc_heat = exc_fac*UPW(1,I)*sigmaTH/sigmaW
-       UPTHV(1,I)=(THV(KTS)*DZ(KTS+1)+THV(KTS+1)*DZ(KTS))/(DZ(KTS)+DZ(KTS+1)) &
+       exc_heat = exc_fac*ws_mf_upw(1,I, jcol)*sigmaTH/sigmaW
+       ws_mf_upthv(1,I, jcol)=(THV(KTS)*DZ(KTS+1)+THV(KTS+1)*DZ(KTS))/(DZ(KTS)+DZ(KTS+1)) &
            &     + exc_heat
-       UPTHL(1,I)=(THL(KTS)*DZ(KTS+1)+THL(KTS+1)*DZ(KTS))/(DZ(KTS)+DZ(KTS+1)) &
+       ws_mf_upthl(1,I, jcol)=(THL(KTS)*DZ(KTS+1)+THL(KTS+1)*DZ(KTS))/(DZ(KTS)+DZ(KTS+1)) &
            &     + exc_heat
 
        !calculate exc_moist by use of surface fluxes
-       exc_moist=exc_fac*UPW(1,I)*sigmaQT/sigmaW
-       UPQT(1,I)=(QT(KTS)*DZ(KTS+1)+QT(KTS+1)*DZ(KTS))/(DZ(KTS)+DZ(KTS+1))&
+       exc_moist=exc_fac*ws_mf_upw(1,I, jcol)*sigmaQT/sigmaW
+       ws_mf_upqt(1,I, jcol)=(QT(KTS)*DZ(KTS+1)+QT(KTS+1)*DZ(KTS))/(DZ(KTS)+DZ(KTS+1))&
             &     +exc_moist
 
-       UPQKE(1,I)=(QKE(KTS)*DZ(KTS+1)+QKE(KTS+1)*DZ(KTS))/(DZ(KTS)+DZ(KTS+1))
-       UPQNC(1,I)=(QNC(KTS)*DZ(KTS+1)+QNC(KTS+1)*DZ(KTS))/(DZ(KTS)+DZ(KTS+1))
-       UPQNI(1,I)=(QNI(KTS)*DZ(KTS+1)+QNI(KTS+1)*DZ(KTS))/(DZ(KTS)+DZ(KTS+1))
-       UPQNWFA(1,I)=(QNWFA(KTS)*DZ(KTS+1)+QNWFA(KTS+1)*DZ(KTS))/(DZ(KTS)+DZ(KTS+1))
-       UPQNIFA(1,I)=(QNIFA(KTS)*DZ(KTS+1)+QNIFA(KTS+1)*DZ(KTS))/(DZ(KTS)+DZ(KTS+1))
-       UPQNBCA(1,I)=(QNBCA(KTS)*DZ(KTS+1)+QNBCA(KTS+1)*DZ(KTS))/(DZ(KTS)+DZ(KTS+1))
+       ws_mf_upqke(1,I, jcol)=(QKE(KTS)*DZ(KTS+1)+QKE(KTS+1)*DZ(KTS))/(DZ(KTS)+DZ(KTS+1))
+       ws_mf_upqnc(1,I, jcol)=(QNC(KTS)*DZ(KTS+1)+QNC(KTS+1)*DZ(KTS))/(DZ(KTS)+DZ(KTS+1))
+       ws_mf_upqni(1,I, jcol)=(QNI(KTS)*DZ(KTS+1)+QNI(KTS+1)*DZ(KTS))/(DZ(KTS)+DZ(KTS+1))
+       ws_mf_upqnwfa(1,I, jcol)=(QNWFA(KTS)*DZ(KTS+1)+QNWFA(KTS+1)*DZ(KTS))/(DZ(KTS)+DZ(KTS+1))
+       ws_mf_upqnifa(1,I, jcol)=(QNIFA(KTS)*DZ(KTS+1)+QNIFA(KTS+1)*DZ(KTS))/(DZ(KTS)+DZ(KTS+1))
+       ws_mf_upqnbca(1,I, jcol)=(QNBCA(KTS)*DZ(KTS+1)+QNBCA(KTS+1)*DZ(KTS))/(DZ(KTS)+DZ(KTS+1))
     enddo
 
     if ( mix_chem ) then
       do i=1,NUP
         do ic = 1,nchem
-          UPCHEM(1,i,ic)=(chem1(KTS,ic)*DZ(KTS+1)+chem1(KTS+1,ic)*DZ(KTS))/(DZ(KTS)+DZ(KTS+1))
+          ws_mf_upchem(1,i,ic, jcol)=(chem1(KTS,ic)*DZ(KTS+1)+chem1(KTS+1,ic)*DZ(KTS))/(DZ(KTS)+DZ(KTS+1))
         enddo
       enddo
     endif
 
     !Initialize environmental variables which can be modified by detrainment
-    envm_thl(kts:kte)=THL(kts:kte)
-    envm_sqv(kts:kte)=QV(kts:kte)
-    envm_sqc(kts:kte)=QC(kts:kte)
-    envm_u(kts:kte)=U(kts:kte)
-    envm_v(kts:kte)=V(kts:kte)
+    ws_mf_envm_thl(kts:kte, jcol)=THL(kts:kte)
+    ws_mf_envm_sqv(kts:kte, jcol)=QV(kts:kte)
+    ws_mf_envm_sqc(kts:kte, jcol)=QC(kts:kte)
+    ws_mf_envm_u(kts:kte, jcol)=U(kts:kte)
+    ws_mf_envm_v(kts:kte, jcol)=V(kts:kte)
     do k=kts,kte-1
-       rhoz(k)  = (rho(k)*dz(k+1)+rho(k+1)*dz(k))/(dz(k+1)+dz(k))
+       ws_mf_rhoz(k, jcol)  = (rho(k)*dz(k+1)+rho(k+1)*dz(k))/(dz(k+1)+dz(k))
     enddo
-    rhoz(kte) = rho(kte)
+    ws_mf_rhoz(kte, jcol) = rho(kte)
 
     !dxsa is scale-adaptive factor governing the pressure-gradient term of the momentum transport
     dxsa = 1. - MIN(MAX((12000.0-dx)/(12000.0-3000.0), 0.), 1.)
@@ -5138,7 +5836,7 @@ if ( fltv2 > 0.002 .AND. (maxwidth > minwidth) .AND. superadiabatic) then
           !Entrainment from Tian and Kuang (2016)
           !ENT(k,i) = 0.35/(MIN(MAX(UPW(K-1,I),0.75),1.9)*l)
           wmin = 0.3 + l*0.0005 !* MAX(pblh-ZW(k+1), 0.0)/pblh
-          ENT(k,i) = 0.33/(MIN(MAX(UPW(K-1,I),wmin),0.9)*l)
+          ws_mf_ent(k,i, jcol) = 0.33/(MIN(MAX(ws_mf_upw(K-1,I, jcol),wmin),0.9)*l)
 
           !Entrainment from Negggers (2015, JAMES)
           !ENT(k,i) = 0.02*l**-0.35 - 0.0009
@@ -5146,18 +5844,18 @@ if ( fltv2 > 0.002 .AND. (maxwidth > minwidth) .AND. superadiabatic) then
           !ENT(k,i) = 0.04*l**-0.495 - 0.0009  !"neg1+"
 
           !Minimum background entrainment 
-          ENT(k,i) = max(ENT(k,i),0.0003)
+          ws_mf_ent(k,i, jcol) = max(ws_mf_ent(k,i, jcol),0.0003)
           !ENT(k,i) = max(ENT(k,i),0.05/ZW(k))  !not needed for Tian and Kuang
 
           !increase entrainment for plumes extending very high.
           IF(ZW(k) >= MIN(pblh+1500., 4000.))THEN
-            ENT(k,i)=ENT(k,i) + (ZW(k)-MIN(pblh+1500.,4000.))*5.0E-6
+            ws_mf_ent(k,i, jcol)=ws_mf_ent(k,i, jcol) + (ZW(k)-MIN(pblh+1500.,4000.))*5.0E-6
           ENDIF
 
           !SPP
-          ENT(k,i) = ENT(k,i) * (1.0 - rstoch_col(k))
+          ws_mf_ent(k,i, jcol) = ws_mf_ent(k,i, jcol) * (1.0 - rstoch_col(k))
 
-          ENT(k,i) = min(ENT(k,i),0.9/(ZW(k+1)-ZW(k)))
+          ws_mf_ent(k,i, jcol) = min(ws_mf_ent(k,i, jcol),0.9/(ZW(k+1)-ZW(k)))
 
           ! Define environment U & V at the model interface levels
           Uk  =(U(k)*DZ(k+1)+U(k+1)*DZ(k))/(DZ(k+1)+DZ(k))
@@ -5166,18 +5864,18 @@ if ( fltv2 > 0.002 .AND. (maxwidth > minwidth) .AND. superadiabatic) then
           Vkm1=(V(k-1)*DZ(k)+V(k)*DZ(k-1))/(DZ(k-1)+DZ(k))
 
           ! Linear entrainment:
-          EntExp= ENT(K,I)*(ZW(k+1)-ZW(k))
+          EntExp= ws_mf_ent(K,I, jcol)*(ZW(k+1)-ZW(k))
           EntExm= EntExp*0.3333    !reduce entrainment for momentum
-          QTn =UPQT(k-1,I) *(1.-EntExp) + QT(k)*EntExp
-          THLn=UPTHL(k-1,I)*(1.-EntExp) + THL(k)*EntExp
-          Un  =UPU(k-1,I)  *(1.-EntExm) + U(k)*EntExm + dxsa*pgfac*(Uk - Ukm1)
-          Vn  =UPV(k-1,I)  *(1.-EntExm) + V(k)*EntExm + dxsa*pgfac*(Vk - Vkm1)
-          QKEn=UPQKE(k-1,I)*(1.-EntExp) + QKE(k)*EntExp
-          QNCn=UPQNC(k-1,I)*(1.-EntExp) + QNC(k)*EntExp
-          QNIn=UPQNI(k-1,I)*(1.-EntExp) + QNI(k)*EntExp
-          QNWFAn=UPQNWFA(k-1,I)*(1.-EntExp) + QNWFA(k)*EntExp
-          QNIFAn=UPQNIFA(k-1,I)*(1.-EntExp) + QNIFA(k)*EntExp
-          QNBCAn=UPQNBCA(k-1,I)*(1.-EntExp) + QNBCA(k)*EntExp
+          QTn =ws_mf_upqt(k-1,I, jcol) *(1.-EntExp) + QT(k)*EntExp
+          THLn=ws_mf_upthl(k-1,I, jcol)*(1.-EntExp) + THL(k)*EntExp
+          Un  =ws_mf_upu(k-1,I, jcol)  *(1.-EntExm) + U(k)*EntExm + dxsa*pgfac*(Uk - Ukm1)
+          Vn  =ws_mf_upv(k-1,I, jcol)  *(1.-EntExm) + V(k)*EntExm + dxsa*pgfac*(Vk - Vkm1)
+          QKEn=ws_mf_upqke(k-1,I, jcol)*(1.-EntExp) + QKE(k)*EntExp
+          QNCn=ws_mf_upqnc(k-1,I, jcol)*(1.-EntExp) + QNC(k)*EntExp
+          QNIn=ws_mf_upqni(k-1,I, jcol)*(1.-EntExp) + QNI(k)*EntExp
+          QNWFAn=ws_mf_upqnwfa(k-1,I, jcol)*(1.-EntExp) + QNWFA(k)*EntExp
+          QNIFAn=ws_mf_upqnifa(k-1,I, jcol)*(1.-EntExp) + QNIFA(k)*EntExp
+          QNBCAn=ws_mf_upqnbca(k-1,I, jcol)*(1.-EntExp) + QNBCA(k)*EntExp
 
           !capture the updated qc, qt & thl modified by entranment alone,
           !since they will be modified later if condensation occurs.
@@ -5198,7 +5896,7 @@ if ( fltv2 > 0.002 .AND. (maxwidth > minwidth) .AND. superadiabatic) then
               ! Exponential Entrainment:
               !chemn(ic) = chem(k,ic)*(1-EntExp)+UPCHEM(K-1,I,ic)*EntExp
               ! Linear entrainment:
-              chemn(ic)=UPCHEM(k-1,i,ic)*(1.-EntExp) + chem1(k,ic)*EntExp
+              ws_mf_chemn(ic, jcol)=ws_mf_upchem(k-1,i,ic, jcol)*(1.-EntExp) + chem1(k,ic)*EntExp
             enddo
           endif
 
@@ -5227,19 +5925,21 @@ if ( fltv2 > 0.002 .AND. (maxwidth > minwidth) .AND. superadiabatic) then
           !Wn2=MAX(Wn2,0.0)
           !WA: TEMF form
 !          IF (B>0.0 .AND. UPW(K-1,I) < 0.2 ) THEN
-          IF (UPW(K-1,I) < 0.2 ) THEN
-             Wn = UPW(K-1,I) + (-2. * ENT(K,I) * UPW(K-1,I) + BCOEFF*B / MAX(UPW(K-1,I),0.2)) * MIN(ZW(k)-ZW(k-1), 250.)
+          IF (ws_mf_upw(K-1,I, jcol) < 0.2 ) THEN
+             Wn = ws_mf_upw(K-1,I, jcol) + (-2. * ws_mf_ent(K,I, jcol) * ws_mf_upw(K-1,I, jcol) + BCOEFF*B / &
+                & MAX(ws_mf_upw(K-1,I, jcol),0.2)) * MIN(ZW(k)-ZW(k-1), 250.)
           ELSE
-             Wn = UPW(K-1,I) + (-2. * ENT(K,I) * UPW(K-1,I) + BCOEFF*B / UPW(K-1,I)) * MIN(ZW(k)-ZW(k-1), 250.)
+             Wn = ws_mf_upw(K-1,I, jcol) + (-2. * ws_mf_ent(K,I, jcol) * ws_mf_upw(K-1,I, jcol) + BCOEFF*B / &
+                & ws_mf_upw(K-1,I, jcol)) * MIN(ZW(k)-ZW(k-1), 250.)
           ENDIF
           !Do not allow a parcel to accelerate more than 1.25 m/s over 200 m.
           !Add max increase of 2.0 m/s for coarse vertical resolution.
-          IF(Wn > UPW(K-1,I) + MIN(1.25*(ZW(k)-ZW(k-1))/200., 2.0) ) THEN
-             Wn = UPW(K-1,I) + MIN(1.25*(ZW(k)-ZW(k-1))/200., 2.0)
+          IF(Wn > ws_mf_upw(K-1,I, jcol) + MIN(1.25*(ZW(k)-ZW(k-1))/200., 2.0) ) THEN
+             Wn = ws_mf_upw(K-1,I, jcol) + MIN(1.25*(ZW(k)-ZW(k-1))/200., 2.0)
           ENDIF
           !Add symmetrical max decrease in w
-          IF(Wn < UPW(K-1,I) - MIN(1.25*(ZW(k)-ZW(k-1))/200., 2.0) ) THEN
-             Wn = UPW(K-1,I) - MIN(1.25*(ZW(k)-ZW(k-1))/200., 2.0)
+          IF(Wn < ws_mf_upw(K-1,I, jcol) - MIN(1.25*(ZW(k)-ZW(k-1))/200., 2.0) ) THEN
+             Wn = ws_mf_upw(K-1,I, jcol) - MIN(1.25*(ZW(k)-ZW(k-1))/200., 2.0)
           ENDIF
           Wn = MIN(MAX(Wn,0.0), 3.0)
 
@@ -5253,10 +5953,12 @@ if ( fltv2 > 0.002 .AND. (maxwidth > minwidth) .AND. superadiabatic) then
           IF (debug_mf == 1) THEN
             IF (Wn .GE. 3.0) THEN
               ! surface values
+#ifndef _OPENACC
               print *," **** SUSPICIOUSLY LARGE W:"
-              print *,' QCn:',QCn,' ENT=',ENT(k,i),' Nup2=',Nup2
-              print *,'pblh:',pblh,' Wn:',Wn,' UPW(k-1)=',UPW(K-1,I)
+              print *,' QCn:',QCn,' ENT=',ws_mf_ent(k,i, jcol),' Nup2=',Nup2
+              print *,'pblh:',pblh,' Wn:',Wn,' UPW(k-1)=',ws_mf_upw(K-1,I, jcol)
               print *,'K=',k,' B=',B,' dz=',ZW(k)-ZW(k-1)
+#endif
             ENDIF
           ENDIF
 
@@ -5266,7 +5968,7 @@ if ( fltv2 > 0.002 .AND. (maxwidth > minwidth) .AND. superadiabatic) then
              IF ( THVk-THVkm1 .GT. 0.0 ) THEN
                 bvf = SQRT( gtr*(THVk-THVkm1)/dz(k) )
                 !vertical Froude number
-                Frz = UPW(K-1,I)/(bvf*dz(k))
+                Frz = ws_mf_upw(K-1,I, jcol)/(bvf*dz(k))
                 !IF ( Frz >= 0.5 ) Wn =  MIN(Frz,1.0)*UPW(K-1,I)
                 dzp = dz(k)*MAX(MIN(Frz,1.0),0.0) ! portion of highest layer the plume penetrates
              ENDIF
@@ -5282,44 +5984,48 @@ if ( fltv2 > 0.002 .AND. (maxwidth > minwidth) .AND. superadiabatic) then
           !Modify environment variables (representative of the model layer - envm*)
           !following the updraft dynamical detrainment of Asai and Kasahara (1967, JAS).
           !Reminder: w is limited to be non-negative (above)
-          aratio   = MIN(UPA(K-1,I)/(1.-UPA(K-1,I)), 0.5) !limit should never get hit
+          aratio   = MIN(ws_mf_upa(K-1,I, jcol)/(1.-ws_mf_upa(K-1,I, jcol)), 0.5) !limit should never get hit
           detturb  = 0.00008
-          oow      = -0.060/MAX(1.0_kind_phys,(0.5*(Wn+UPW(K-1,I))))   !coef for dynamical detrainment rate
-          detrate  = MIN(MAX(oow*(Wn-UPW(K-1,I))/dz(k), detturb), .0002) ! dynamical detrainment rate (m^-1)
-          detrateUV= MIN(MAX(oow*(Wn-UPW(K-1,I))/dz(k), detturb), .0001) ! dynamical detrainment rate (m^-1) 
-          envm_thl(k)=envm_thl(k) + (0.5*(thl_ent + UPTHL(K-1,I)) - thl(k))*detrate*aratio*MIN(dzp,dzpmax)
-          qv_ent = 0.5*(MAX(qt_ent-qc_ent,0.) + MAX(UPQT(K-1,I)-UPQC(K-1,I),0.))
-          envm_sqv(k)=envm_sqv(k) + (qv_ent-QV(K))*detrate*aratio*MIN(dzp,dzpmax)
-          IF (UPQC(K-1,I) > 1E-8) THEN
+          oow      = -0.060/MAX(1.0_kind_phys,(0.5*(Wn+ws_mf_upw(K-1,I, jcol))))   !coef for dynamical detrainment rate
+          detrate  = MIN(MAX(oow*(Wn-ws_mf_upw(K-1,I, jcol))/dz(k), detturb), .0002) ! dynamical detrainment rate (m^-1)
+          detrateUV= MIN(MAX(oow*(Wn-ws_mf_upw(K-1,I, jcol))/dz(k), detturb), .0001) ! dynamical detrainment rate (m^-1) 
+          ws_mf_envm_thl(k, jcol)=ws_mf_envm_thl(k, jcol) + (0.5*(thl_ent + ws_mf_upthl(K-1,I, jcol)) - &
+             & thl(k))*detrate*aratio*MIN(dzp,dzpmax)
+          qv_ent = 0.5*(MAX(qt_ent-qc_ent,0.) + MAX(ws_mf_upqt(K-1,I, jcol)-ws_mf_upqc(K-1,I, jcol),0.))
+          ws_mf_envm_sqv(k, jcol)=ws_mf_envm_sqv(k, jcol) + (qv_ent-QV(K))*detrate*aratio*MIN(dzp,dzpmax)
+          IF (ws_mf_upqc(K-1,I, jcol) > 1E-8) THEN
              IF (QC(K) > 1E-6) THEN
                 qc_grid = QC(K)
              ELSE
                 qc_grid = cldfra_bl1d(k)*qc_bl1d(K)
              ENDIF
-             envm_sqc(k)=envm_sqc(k) + MAX(UPA(K-1,I)*0.5*(QCn + UPQC(K-1,I)) - qc_grid, 0.0)*detrate*aratio*MIN(dzp,dzpmax)
+             ws_mf_envm_sqc(k, jcol)=ws_mf_envm_sqc(k, jcol) + MAX(ws_mf_upa(K-1,I, jcol)*0.5*(QCn + ws_mf_upqc(K-1,I, &
+                & jcol)) - qc_grid, 0.0)*detrate*aratio*MIN(dzp,dzpmax)
           ENDIF
-          envm_u(k)  =envm_u(k)   + (0.5*(Un + UPU(K-1,I)) - U(K))*detrateUV*aratio*MIN(dzp,dzpmax)
-          envm_v(k)  =envm_v(k)   + (0.5*(Vn + UPV(K-1,I)) - V(K))*detrateUV*aratio*MIN(dzp,dzpmax)
+          ws_mf_envm_u(k, jcol)  =ws_mf_envm_u(k, jcol)   + (0.5*(Un + ws_mf_upu(K-1,I, jcol)) - &
+             & U(K))*detrateUV*aratio*MIN(dzp,dzpmax)
+          ws_mf_envm_v(k, jcol)  =ws_mf_envm_v(k, jcol)   + (0.5*(Vn + ws_mf_upv(K-1,I, jcol)) - &
+             & V(K))*detrateUV*aratio*MIN(dzp,dzpmax)
 
           IF (Wn > 0.) THEN
              !Update plume variables at current k index
-             UPW(K,I)=Wn  !sqrt(Wn2)
-             UPTHV(K,I)=THVn
-             UPTHL(K,I)=THLn
-             UPQT(K,I)=QTn
-             UPQC(K,I)=QCn
-             UPU(K,I)=Un
-             UPV(K,I)=Vn
-             UPQKE(K,I)=QKEn
-             UPQNC(K,I)=QNCn
-             UPQNI(K,I)=QNIn
-             UPQNWFA(K,I)=QNWFAn
-             UPQNIFA(K,I)=QNIFAn
-             UPQNBCA(K,I)=QNBCAn
-             UPA(K,I)=UPA(K-1,I)
+             ws_mf_upw(K,I, jcol)=Wn  !sqrt(Wn2)
+             ws_mf_upthv(K,I, jcol)=THVn
+             ws_mf_upthl(K,I, jcol)=THLn
+             ws_mf_upqt(K,I, jcol)=QTn
+             ws_mf_upqc(K,I, jcol)=QCn
+             ws_mf_upu(K,I, jcol)=Un
+             ws_mf_upv(K,I, jcol)=Vn
+             ws_mf_upqke(K,I, jcol)=QKEn
+             ws_mf_upqnc(K,I, jcol)=QNCn
+             ws_mf_upqni(K,I, jcol)=QNIn
+             ws_mf_upqnwfa(K,I, jcol)=QNWFAn
+             ws_mf_upqnifa(K,I, jcol)=QNIFAn
+             ws_mf_upqnbca(K,I, jcol)=QNBCAn
+             ws_mf_upa(K,I, jcol)=ws_mf_upa(K-1,I, jcol)
              IF ( mix_chem ) THEN
                do ic = 1,nchem
-                 UPCHEM(k,I,ic) = chemn(ic)
+                 ws_mf_upchem(k,I,ic, jcol) = ws_mf_chemn(ic, jcol)
                enddo
              ENDIF
              ktop = MAX(ktop,k)
@@ -5329,21 +6035,25 @@ if ( fltv2 > 0.002 .AND. (maxwidth > minwidth) .AND. superadiabatic) then
        ENDDO
 
        IF (debug_mf == 1) THEN
-          IF (MAXVAL(UPW(:,I)) > 10.0 .OR. MINVAL(UPA(:,I)) < 0.0 .OR. &
-              MAXVAL(UPA(:,I)) > Atot .OR. NUP2 > 10) THEN
+          IF (MAXVAL(ws_mf_upw(:,I, jcol)) > 10.0 .OR. MINVAL(ws_mf_upa(:,I, jcol)) < 0.0 .OR. &
+              MAXVAL(ws_mf_upa(:,I, jcol)) > Atot .OR. NUP2 > 10) THEN
              ! surface values
+#ifndef _OPENACC
              print *,'flq:',flq,' fltv:',fltv2,' Nup2=',Nup2
              print *,'pblh:',pblh,' wstar:',wstar,' ktop=',ktop
              print *,'sigmaW=',sigmaW,' sigmaTH=',sigmaTH,' sigmaQT=',sigmaQT
+#endif
              ! means
+#ifndef _OPENACC
              print *,'u:',u
              print *,'v:',v
              print *,'thl:',thl
-             print *,'UPA:',UPA(:,I)
-             print *,'UPW:',UPW(:,I)
-             print *,'UPTHL:',UPTHL(:,I)
-             print *,'UPQT:',UPQT(:,I)
-             print *,'ENT:',ENT(:,I)
+             print *,'UPA:',ws_mf_upa(:,I, jcol)
+             print *,'UPW:',ws_mf_upw(:,I, jcol)
+             print *,'UPTHL:',ws_mf_upthl(:,I, jcol)
+             print *,'UPQT:',ws_mf_upqt(:,I, jcol)
+             print *,'ENT:',ws_mf_ent(:,I, jcol)
+#endif
           ENDIF
        ENDIF
     ENDDO
@@ -5364,18 +6074,18 @@ IF (nup2 > 0) THEN
    !All s_aw* variable are == 0 at k=1
    DO i=1,NUP
       DO k=KTS,KTE-1
-        s_aw(k+1)   = s_aw(k+1)    + rhoz(k)*UPA(K,i)*UPW(K,i)*Psig_w
-        s_awthl(k+1)= s_awthl(k+1) + rhoz(k)*UPA(K,i)*UPW(K,i)*UPTHL(K,i)*Psig_w
-        s_awqt(k+1) = s_awqt(k+1)  + rhoz(k)*UPA(K,i)*UPW(K,i)*UPQT(K,i)*Psig_w
+        s_aw(k+1)   = s_aw(k+1)    + ws_mf_rhoz(k, jcol)*ws_mf_upa(K,i, jcol)*ws_mf_upw(K,i, jcol)*Psig_w
+        s_awthl(k+1)= s_awthl(k+1) + ws_mf_rhoz(k, jcol)*ws_mf_upa(K,i, jcol)*ws_mf_upw(K,i, jcol)*ws_mf_upthl(K,i, jcol)*Psig_w
+        s_awqt(k+1) = s_awqt(k+1)  + ws_mf_rhoz(k, jcol)*ws_mf_upa(K,i, jcol)*ws_mf_upw(K,i, jcol)*ws_mf_upqt(K,i, jcol)*Psig_w
         !to conform to grid mean properties, move qc to qv in grid mean
         !saturated layers, so total water fluxes are preserved but 
         !negative qc fluxes in unsaturated layers is reduced.
 !        if (qc(k) > 1e-12 .or. qc(k+1) > 1e-12) then
-          qc_plume = UPQC(K,i)
+          qc_plume = ws_mf_upqc(K,i, jcol)
 !        else
 !          qc_plume = 0.0
 !        endif
-        s_awqc(k+1) = s_awqc(k+1)  + rhoz(k)*UPA(K,i)*UPW(K,i)*qc_plume*Psig_w
+        s_awqc(k+1) = s_awqc(k+1)  + ws_mf_rhoz(k, jcol)*ws_mf_upa(K,i, jcol)*ws_mf_upw(K,i, jcol)*qc_plume*Psig_w
         s_awqv(k+1) = s_awqt(k+1)  - s_awqc(k+1)
       ENDDO
    ENDDO
@@ -5383,8 +6093,8 @@ IF (nup2 > 0) THEN
    if (momentum_opt) then
       do i=1,nup
          do k=kts,kte-1
-            s_awu(k+1)  = s_awu(k+1)   + rhoz(k)*UPA(K,i)*UPW(K,i)*UPU(K,i)*Psig_w
-            s_awv(k+1)  = s_awv(k+1)   + rhoz(k)*UPA(K,i)*UPW(K,i)*UPV(K,i)*Psig_w
+            s_awu(k+1)  = s_awu(k+1)   + ws_mf_rhoz(k, jcol)*ws_mf_upa(K,i, jcol)*ws_mf_upw(K,i, jcol)*ws_mf_upu(K,i, jcol)*Psig_w
+            s_awv(k+1)  = s_awv(k+1)   + ws_mf_rhoz(k, jcol)*ws_mf_upa(K,i, jcol)*ws_mf_upw(K,i, jcol)*ws_mf_upv(K,i, jcol)*Psig_w
          enddo
       enddo
    endif
@@ -5392,7 +6102,8 @@ IF (nup2 > 0) THEN
    if (tke_opt) then
       do i=1,nup
          do k=kts,kte-1
-            s_awqke(k+1)= s_awqke(k+1) + rhoz(k)*UPA(K,i)*UPW(K,i)*UPQKE(K,i)*Psig_w
+            s_awqke(k+1)= s_awqke(k+1) + ws_mf_rhoz(k, jcol)*ws_mf_upa(K,i, jcol)*ws_mf_upw(K,i, jcol)*ws_mf_upqke(K,i, &
+               & jcol)*Psig_w
          enddo
       enddo
    endif
@@ -5401,7 +6112,8 @@ IF (nup2 > 0) THEN
       do k=kts,kte
          do i=1,nup
             do ic = 1,nchem
-              s_awchem(k+1,ic) = s_awchem(k+1,ic) + rhoz(k)*UPA(K,i)*UPW(K,i)*UPCHEM(K,i,ic)*Psig_w
+              s_awchem(k+1,ic) = s_awchem(k+1,ic) + ws_mf_rhoz(k, jcol)*ws_mf_upa(K,i, jcol)*ws_mf_upw(K,i, &
+                 & jcol)*ws_mf_upchem(K,i,ic, jcol)*Psig_w
             enddo
          enddo
       enddo
@@ -5410,11 +6122,16 @@ IF (nup2 > 0) THEN
    if (scalar_opt) then
       do k=kts,kte
          do I=1,nup
-            s_awqnc(k+1)  = s_awqnc(K+1)   + rhoz(k)*UPA(K,i)*UPW(K,i)*UPQNC(K,i)*Psig_w
-            s_awqni(k+1)  = s_awqni(K+1)   + rhoz(k)*UPA(K,i)*UPW(K,i)*UPQNI(K,i)*Psig_w
-            s_awqnwfa(k+1)= s_awqnwfa(K+1) + rhoz(k)*UPA(K,i)*UPW(K,i)*UPQNWFA(K,i)*Psig_w
-            s_awqnifa(k+1)= s_awqnifa(K+1) + rhoz(k)*UPA(K,i)*UPW(K,i)*UPQNIFA(K,i)*Psig_w
-            s_awqnbca(k+1)= s_awqnbca(K+1) + rhoz(k)*UPA(K,i)*UPW(K,i)*UPQNBCA(K,i)*Psig_w
+            s_awqnc(k+1)  = s_awqnc(K+1)   + ws_mf_rhoz(k, jcol)*ws_mf_upa(K,i, jcol)*ws_mf_upw(K,i, &
+               & jcol)*ws_mf_upqnc(K,i, jcol)*Psig_w
+            s_awqni(k+1)  = s_awqni(K+1)   + ws_mf_rhoz(k, jcol)*ws_mf_upa(K,i, jcol)*ws_mf_upw(K,i, &
+               & jcol)*ws_mf_upqni(K,i, jcol)*Psig_w
+            s_awqnwfa(k+1)= s_awqnwfa(K+1) + ws_mf_rhoz(k, jcol)*ws_mf_upa(K,i, jcol)*ws_mf_upw(K,i, &
+               & jcol)*ws_mf_upqnwfa(K,i, jcol)*Psig_w
+            s_awqnifa(k+1)= s_awqnifa(K+1) + ws_mf_rhoz(k, jcol)*ws_mf_upa(K,i, jcol)*ws_mf_upw(K,i, &
+               & jcol)*ws_mf_upqnifa(K,i, jcol)*Psig_w
+            s_awqnbca(k+1)= s_awqnbca(K+1) + ws_mf_rhoz(k, jcol)*ws_mf_upa(K,i, jcol)*ws_mf_upw(K,i, &
+               & jcol)*ws_mf_upqnbca(K,i, jcol)*Psig_w
          enddo
       enddo
    endif
@@ -5423,8 +6140,8 @@ IF (nup2 > 0) THEN
    !and at the surface. Make sure estimated flux out of the top of the
    !layer is < fluxportion*surface_heat_flux
    IF (s_aw(kts+1) /= 0.) THEN
-       dzi(kts) = 0.5*(DZ(kts)+DZ(kts+1)) !dz centered at model interface
-       flx1   = MAX(s_aw(kts+1)*(TH(kts)-TH(kts+1))/dzi(kts),1.0e-5)
+       ws_mf_dzi(kts, jcol) = 0.5*(DZ(kts)+DZ(kts+1)) !dz centered at model interface
+       flx1   = MAX(s_aw(kts+1)*(TH(kts)-TH(kts+1))/ws_mf_dzi(kts, jcol),1.0e-5)
    ELSE
        flx1 = 0.0
        !print*,"ERROR: s_aw(kts+1) == 0, NUP=",NUP," NUP2=",NUP2,&
@@ -5455,7 +6172,7 @@ IF (nup2 > 0) THEN
        IF ( mix_chem ) THEN
           s_awchem = s_awchem*adjustment
        ENDIF
-       UPA = UPA*adjustment
+       ws_mf_upa(:,:, jcol) = ws_mf_upa(:,:, jcol)*adjustment
    ENDIF
    !Print*,"adjustment=",adjustment," fluxportion=",fluxportion," flt=",flt
 
@@ -5463,12 +6180,12 @@ IF (nup2 > 0) THEN
    !all edmf_* variables at k=1 correspond to the interface at top of first model layer
    do k=kts,kte-1
       do I=1,nup
-         edmf_a(K)  =edmf_a(K)  +UPA(K,i)
-         edmf_w(K)  =edmf_w(K)  +rhoz(k)*UPA(K,i)*UPW(K,i)
-         edmf_qt(K) =edmf_qt(K) +rhoz(k)*UPA(K,i)*UPQT(K,i)
-         edmf_thl(K)=edmf_thl(K)+rhoz(k)*UPA(K,i)*UPTHL(K,i)
-         edmf_ent(K)=edmf_ent(K)+rhoz(k)*UPA(K,i)*ENT(K,i)
-         edmf_qc(K) =edmf_qc(K) +rhoz(k)*UPA(K,i)*UPQC(K,i)
+         edmf_a(K)  =edmf_a(K)  +ws_mf_upa(K,i, jcol)
+         edmf_w(K)  =edmf_w(K)  +ws_mf_rhoz(k, jcol)*ws_mf_upa(K,i, jcol)*ws_mf_upw(K,i, jcol)
+         edmf_qt(K) =edmf_qt(K) +ws_mf_rhoz(k, jcol)*ws_mf_upa(K,i, jcol)*ws_mf_upqt(K,i, jcol)
+         edmf_thl(K)=edmf_thl(K)+ws_mf_rhoz(k, jcol)*ws_mf_upa(K,i, jcol)*ws_mf_upthl(K,i, jcol)
+         edmf_ent(K)=edmf_ent(K)+ws_mf_rhoz(k, jcol)*ws_mf_upa(K,i, jcol)*ws_mf_ent(K,i, jcol)
+         edmf_qc(K) =edmf_qc(K) +ws_mf_rhoz(k, jcol)*ws_mf_upa(K,i, jcol)*ws_mf_upqc(K,i, jcol)
       enddo
    enddo
    do k=kts,kte-1
@@ -5491,14 +6208,15 @@ IF (nup2 > 0) THEN
       do k=kts,kte-1
         do I=1,nup
           do ic = 1,nchem
-            edmf_chem(k,ic) = edmf_chem(k,ic) + rhoz(k)*UPA(K,I)*UPCHEM(k,i,ic)
+            ws_mf_edmf_chem(k,ic, jcol) = ws_mf_edmf_chem(k,ic, jcol) + ws_mf_rhoz(k, jcol)*ws_mf_upa(K,I, &
+               & jcol)*ws_mf_upchem(k,i,ic, jcol)
           enddo
         enddo
       enddo
       do k=kts,kte-1
         if (edmf_a(k)>0.) then
           do ic = 1,nchem
-            edmf_chem(k,ic) = edmf_chem(k,ic)/edmf_a(k)
+            ws_mf_edmf_chem(k,ic, jcol) = ws_mf_edmf_chem(k,ic, jcol)/edmf_a(k)
           enddo
         endif
       enddo ! end k
@@ -5512,68 +6230,68 @@ IF (nup2 > 0) THEN
           !in plume variables are not likely extended to env variables
           !Note1: w is treated as negative further below
           !Note2: both w & a will be transformed into env variables further below
-          envi_w(k) = onethird*(edmf_w(k-1)+edmf_w(k)+edmf_w(k+1))
-          envi_a(k) = onethird*(edmf_a(k-1)+edmf_a(k)+edmf_a(k+1))*adjustment
+          ws_mf_envi_w(k, jcol) = onethird*(edmf_w(k-1)+edmf_w(k)+edmf_w(k+1))
+          ws_mf_envi_a(k, jcol) = onethird*(edmf_a(k-1)+edmf_a(k)+edmf_a(k+1))*adjustment
        ENDDO
        !define env variables at k=1 (top of first model layer)
-       envi_w(kts) = edmf_w(kts)
-       envi_a(kts) = edmf_a(kts)
+       ws_mf_envi_w(kts, jcol) = edmf_w(kts)
+       ws_mf_envi_a(kts, jcol) = edmf_a(kts)
        !define env variables at k=kte
-       envi_w(kte) = 0.0
-       envi_a(kte) = edmf_a(kte)
+       ws_mf_envi_w(kte, jcol) = 0.0
+       ws_mf_envi_a(kte, jcol) = edmf_a(kte)
        !define env variables at k=kte+1
-       envi_w(kte+1) = 0.0
-       envi_a(kte+1) = edmf_a(kte)
+       ws_mf_envi_w(kte+1, jcol) = 0.0
+       ws_mf_envi_a(kte+1, jcol) = edmf_a(kte)
        !Add limiter for very long time steps (i.e. dt > 300 s)
        !Note that this is not a robust check - only for violations in
        !   the first model level.
-       IF (envi_w(kts) > 0.9*DZ(kts)/dt) THEN
-          sublim = 0.9*DZ(kts)/dt/envi_w(kts)
+       IF (ws_mf_envi_w(kts, jcol) > 0.9*DZ(kts)/dt) THEN
+          sublim = 0.9*DZ(kts)/dt/ws_mf_envi_w(kts, jcol)
        ELSE
           sublim = 1.0
        ENDIF
        !Transform w & a into env variables
        DO k=kts,kte
-          temp=envi_a(k)
-          envi_a(k)=1.0-temp
-          envi_w(k)=csub*sublim*envi_w(k)*temp/(1.-temp)
+          temp=ws_mf_envi_a(k, jcol)
+          ws_mf_envi_a(k, jcol)=1.0-temp
+          ws_mf_envi_w(k, jcol)=csub*sublim*ws_mf_envi_w(k, jcol)*temp/(1.-temp)
        ENDDO
        !calculate tendencies from subsidence and detrainment valid at the middle of
        !each model layer. The lowest model layer uses an assumes w=0 at the surface.
-       dzi(kts)    = 0.5*(dz(kts)+dz(kts+1))
-       sub_thl(kts)= 0.5*envi_w(kts)*envi_a(kts)*                               &
-                     (rho(kts+1)*thl(kts+1)-rho(kts)*thl(kts))/dzi(kts)/rhoz(k)
-       sub_sqv(kts)= 0.5*envi_w(kts)*envi_a(kts)*                               &
-                     (rho(kts+1)*qv(kts+1)-rho(kts)*qv(kts))/dzi(kts)/rhoz(k)
+       ws_mf_dzi(kts, jcol)    = 0.5*(dz(kts)+dz(kts+1))
+       sub_thl(kts)= 0.5*ws_mf_envi_w(kts, jcol)*ws_mf_envi_a(kts, jcol)*                               &
+                     (rho(kts+1)*thl(kts+1)-rho(kts)*thl(kts))/ws_mf_dzi(kts, jcol)/ws_mf_rhoz(k, jcol)
+       sub_sqv(kts)= 0.5*ws_mf_envi_w(kts, jcol)*ws_mf_envi_a(kts, jcol)*                               &
+                     (rho(kts+1)*qv(kts+1)-rho(kts)*qv(kts))/ws_mf_dzi(kts, jcol)/ws_mf_rhoz(k, jcol)
        DO k=kts+1,kte-1
-          dzi(k)    = 0.5*(dz(k)+dz(k+1))
-          sub_thl(k)= 0.5*(envi_w(k)+envi_w(k-1))*0.5*(envi_a(k)+envi_a(k-1)) * &
-                      (rho(k+1)*thl(k+1)-rho(k)*thl(k))/dzi(k)/rhoz(k)
-          sub_sqv(k)= 0.5*(envi_w(k)+envi_w(k-1))*0.5*(envi_a(k)+envi_a(k-1)) * &
-                      (rho(k+1)*qv(k+1)-rho(k)*qv(k))/dzi(k)/rhoz(k)
+          ws_mf_dzi(k, jcol)    = 0.5*(dz(k)+dz(k+1))
+          sub_thl(k)= 0.5*(ws_mf_envi_w(k, jcol)+ws_mf_envi_w(k-1, jcol))*0.5*(ws_mf_envi_a(k, jcol)+ws_mf_envi_a(k-1, jcol)) * &
+                      (rho(k+1)*thl(k+1)-rho(k)*thl(k))/ws_mf_dzi(k, jcol)/ws_mf_rhoz(k, jcol)
+          sub_sqv(k)= 0.5*(ws_mf_envi_w(k, jcol)+ws_mf_envi_w(k-1, jcol))*0.5*(ws_mf_envi_a(k, jcol)+ws_mf_envi_a(k-1, jcol)) * &
+                      (rho(k+1)*qv(k+1)-rho(k)*qv(k))/ws_mf_dzi(k, jcol)/ws_mf_rhoz(k, jcol)
        ENDDO
 
        DO k=KTS,KTE-1
-          det_thl(k)=Cdet*(envm_thl(k)-thl(k))*envi_a(k)*Psig_w
-          det_sqv(k)=Cdet*(envm_sqv(k)-qv(k))*envi_a(k)*Psig_w
-          det_sqc(k)=Cdet*(envm_sqc(k)-qc(k))*envi_a(k)*Psig_w
+          det_thl(k)=Cdet*(ws_mf_envm_thl(k, jcol)-thl(k))*ws_mf_envi_a(k, jcol)*Psig_w
+          det_sqv(k)=Cdet*(ws_mf_envm_sqv(k, jcol)-qv(k))*ws_mf_envi_a(k, jcol)*Psig_w
+          det_sqc(k)=Cdet*(ws_mf_envm_sqc(k, jcol)-qc(k))*ws_mf_envi_a(k, jcol)*Psig_w
        ENDDO
 
        IF (momentum_opt) THEN
-         sub_u(kts)=0.5*envi_w(kts)*envi_a(kts)*                               &
-                    (rho(kts+1)*u(kts+1)-rho(kts)*u(kts))/dzi(kts)/rhoz(k)
-         sub_v(kts)=0.5*envi_w(kts)*envi_a(kts)*                               &
-                    (rho(kts+1)*v(kts+1)-rho(kts)*v(kts))/dzi(kts)/rhoz(k)
+         sub_u(kts)=0.5*ws_mf_envi_w(kts, jcol)*ws_mf_envi_a(kts, jcol)*                               &
+                    (rho(kts+1)*u(kts+1)-rho(kts)*u(kts))/ws_mf_dzi(kts, jcol)/ws_mf_rhoz(k, jcol)
+         sub_v(kts)=0.5*ws_mf_envi_w(kts, jcol)*ws_mf_envi_a(kts, jcol)*                               &
+                    (rho(kts+1)*v(kts+1)-rho(kts)*v(kts))/ws_mf_dzi(kts, jcol)/ws_mf_rhoz(k, jcol)
          DO k=kts+1,kte-1
-            sub_u(k)=0.5*(envi_w(k)+envi_w(k-1))*0.5*(envi_a(k)+envi_a(k-1)) * &
-                      (rho(k+1)*u(k+1)-rho(k)*u(k))/dzi(k)/rhoz(k)
-            sub_v(k)=0.5*(envi_w(k)+envi_w(k-1))*0.5*(envi_a(k)+envi_a(k-1)) * &
-                      (rho(k+1)*v(k+1)-rho(k)*v(k))/dzi(k)/rhoz(k)
+            sub_u(k)=0.5*(ws_mf_envi_w(k, jcol)+ws_mf_envi_w(k-1, jcol))*0.5*(ws_mf_envi_a(k, jcol)+ws_mf_envi_a(k-1, jcol)) * &
+                      (rho(k+1)*u(k+1)-rho(k)*u(k))/ws_mf_dzi(k, jcol)/ws_mf_rhoz(k, jcol)
+            sub_v(k)=0.5*(ws_mf_envi_w(k, jcol)+ws_mf_envi_w(k-1, jcol))*0.5*(ws_mf_envi_a(k, jcol)+ws_mf_envi_a(k-1, jcol)) * &
+                      (rho(k+1)*v(k+1)-rho(k)*v(k))/ws_mf_dzi(k, jcol)/ws_mf_rhoz(k, jcol)
          ENDDO
 
          DO k=KTS,KTE-1
-           det_u(k) = Cdet*(envm_u(k)-u(k))*envi_a(k)*Psig_w
-           det_v(k) = Cdet*(envm_v(k)-v(k))*envi_a(k)*Psig_w
+           det_u(k) = Cdet*(ws_mf_envm_u(k, jcol)-u(k))*ws_mf_envi_a(k, jcol)*Psig_w
+           det_v(k) = Cdet*(ws_mf_envm_v(k, jcol)-v(k))*ws_mf_envi_a(k, jcol)*Psig_w
          ENDDO
        ENDIF
    ENDIF !end subsidence/env detranment
@@ -5582,9 +6300,9 @@ IF (nup2 > 0) THEN
    !Here, k=1 is the top of the first model layer. These values do not
    !need to be defined at k=kte (unused level).
    DO K=KTS,KTE-1
-       exneri(k) = (exner(k)*dz(k+1)+exner(k+1)*dz(k))/(dz(k+1)+dz(k))
-       edmf_th(k)= edmf_thl(k) + xlvcp/exneri(k)*edmf_qc(K)
-       dzi(k)    = 0.5*(dz(k)+dz(k+1))
+       ws_mf_exneri(k, jcol) = (exner(k)*dz(k+1)+exner(k+1)*dz(k))/(dz(k+1)+dz(k))
+       ws_mf_edmf_th(k, jcol)= edmf_thl(k) + xlvcp/ws_mf_exneri(k, jcol)*edmf_qc(K)
+       ws_mf_dzi(k, jcol)    = 0.5*(dz(k)+dz(k+1))
    ENDDO
 
 !JOE: ADD CLDFRA_bl1d, qc_bl1d. Note that they have already been defined in
@@ -5594,9 +6312,10 @@ IF (nup2 > 0) THEN
       if (k > KTOP) exit
          if(0.5*(edmf_qc(k)+edmf_qc(k-1))>0.0 .and. (cldfra_bl1d(k) < cf_thresh))THEN
             !interpolate plume quantities to mass levels
-            Aup = (edmf_a(k)*dzi(k-1)+edmf_a(k-1)*dzi(k))/(dzi(k-1)+dzi(k))
-            THp = (edmf_th(k)*dzi(k-1)+edmf_th(k-1)*dzi(k))/(dzi(k-1)+dzi(k))
-            QTp = (edmf_qt(k)*dzi(k-1)+edmf_qt(k-1)*dzi(k))/(dzi(k-1)+dzi(k))
+            Aup = (edmf_a(k)*ws_mf_dzi(k-1, jcol)+edmf_a(k-1)*ws_mf_dzi(k, jcol))/(ws_mf_dzi(k-1, jcol)+ws_mf_dzi(k, jcol))
+            THp = (ws_mf_edmf_th(k, jcol)*ws_mf_dzi(k-1, jcol)+ws_mf_edmf_th(k-1, jcol)*ws_mf_dzi(k, &
+               & jcol))/(ws_mf_dzi(k-1, jcol)+ws_mf_dzi(k, jcol))
+            QTp = (edmf_qt(k)*ws_mf_dzi(k-1, jcol)+edmf_qt(k-1)*ws_mf_dzi(k, jcol))/(ws_mf_dzi(k-1, jcol)+ws_mf_dzi(k, jcol))
             !convert TH to T
 !            t = THp*exner(k)
             !SATURATED VAPOR PRESSURE
@@ -5606,14 +6325,14 @@ IF (nup2 > 0) THEN
 
             !condensed liquid in the plume on mass levels
             if (edmf_qc(k)>0.0 .and. edmf_qc(k-1)>0.0) then
-              QCp = (edmf_qc(k)*dzi(k-1)+edmf_qc(k-1)*dzi(k))/(dzi(k-1)+dzi(k))
+              QCp = (edmf_qc(k)*ws_mf_dzi(k-1, jcol)+edmf_qc(k-1)*ws_mf_dzi(k, jcol))/(ws_mf_dzi(k-1, jcol)+ws_mf_dzi(k, jcol))
             else
               QCp = max(edmf_qc(k),edmf_qc(k-1))
             endif
 
             !COMPUTE CLDFRA & QC_BL FROM MASS-FLUX SCHEME and recompute vt & vq
             xl = xl_blend(tk(k),t0c,tice,cice,cliq,cpv,xls,xlv) ! obtain blended heat capacity
-            qsat_tk = qsat_blend(tk(k),t0c,tice,p(k))           ! get saturation water vapor mixing ratio
+            qsat_tk = qsat_blend_b(tk(k),t0c,tice,p(k))           ! get saturation water vapor mixing ratio
                                                                 !   at t and p
             rsl = xl*qsat_tk / (r_v*tk(k)**2)                   ! slope of C-C curve at t (abs temp)
                                                                 ! CB02, Eqn. 4
@@ -5739,9 +6458,11 @@ endif
 !
 if (edmf_w(1) > 4.0) then
 ! surface values
+#ifndef _OPENACC
     print *,'flq:',flq,' fltv:',fltv2
     print *,'pblh:',pblh,' wstar:',wstar
     print *,'sigmaW=',sigmaW,' sigmaTH=',sigmaTH,' sigmaQT=',sigmaQT
+#endif
 ! means
 !   print *,'u:',u
 !   print *,'v:',v  
@@ -5769,10 +6490,12 @@ if (edmf_w(1) > 4.0) then
 ! ENDDO
  
 ! mean updrafts
+#ifndef _OPENACC
    print *,' edmf_a',edmf_a(1:14)
    print *,' edmf_w',edmf_w(1:14)
    print *,' edmf_qt:',edmf_qt(1:14)
    print *,' edmf_thl:',edmf_thl(1:14)
+#endif
  
 ENDIF !END Debugging
 
@@ -5790,6 +6513,7 @@ subroutine condensation_edmf(QT,THL,P,zagl,THV,QC)
 !
 ! zero or one condensation for edmf: calculates THV and QC
 !
+    !$acc routine seq
 real(kind_phys),intent(in)   :: QT,THL,P,zagl
 real(kind_phys),intent(out)  :: THV
 real(kind_phys),intent(inout):: QC
@@ -5813,14 +6537,14 @@ real(kind_phys):: diff,exn,t,th,qs,qcold
   !QC=0.  !better first guess QC is incoming from lower level, do not set to zero
   do i=1,NITER
      T=EXN*THL + xlvcp*QC
-     QS=qsat_blend(T,t0c,tice,P)
+     QS=qsat_blend_b(T,t0c,tice,P)
      QCOLD=QC
      QC=0.5*QC + 0.5*MAX((QT-QS),0.)
      if (abs(QC-QCOLD)<Diff) exit
   enddo
 
   T=EXN*THL + xlvcp*QC
-  QS=qsat_blend(T,t0c,tice,P)
+  QS=qsat_blend_b(T,t0c,tice,P)
   QC=max(QT-QS,0.)
 
   !Do not allow saturation below 100 m
@@ -5852,6 +6576,7 @@ subroutine condensation_edmf_r(QT,THL,P,zagl,THV,QC)
 ! zero or one condensation for edmf: calculates THL and QC                                       
 ! similar to condensation_edmf but with different inputs                                         
 !                                                                                                
+    !$acc routine seq
 real(kind_phys),intent(in)   :: QT,THV,P,zagl
 real(kind_phys),intent(out)  :: THL, QC
 
@@ -5866,7 +6591,7 @@ real(kind_phys):: diff,exn,t,th,qs,qcold
   EXN=(P/p1000mb)**rcp
   ! assume first that th = thv                                                                   
   T = THV*EXN
-  !QS = qsat_blend(T,t0c,tice,P)
+  !QS = qsat_blend_b(T,t0c,tice,P)
   !QC = QS - QT                                                                                  
 
   QC=0.
@@ -5874,7 +6599,7 @@ real(kind_phys):: diff,exn,t,th,qs,qcold
   do i=1,NITER
      QCOLD = QC
      T = EXN*THV/(1.+QT*(rvovrd-1.)-rvovrd*QC)
-     QS=qsat_blend(T,t0c,tice,P)
+     QS=qsat_blend_b(T,t0c,tice,P)
      QC= MAX((QT-QS),0.)
      if (abs(QC-QCOLD)<Diff) exit
   enddo
@@ -5901,6 +6626,7 @@ SUBROUTINE DDMF_JPL(kts,kte,dt,zw,dz,p,              &
               &qc_bl1d,cldfra_bl1d,                  &
               &rthraten                              )
 
+    !$acc routine seq
         integer, intent(in) :: KTS,KTE,KPBL
         real(kind_phys), dimension(kts:kte), intent(in) ::            &
             U,V,TH,THL,TK,QT,QV,QC,THV,P,rho,exner,dz
@@ -5936,6 +6662,7 @@ SUBROUTINE DDMF_JPL(kts,kte,dt,zw,dz,p,              &
 
   ! internal variables
         integer :: K,I,ki, kminrad, qlTop, p700_ind, qlBase
+        real(kind_phys) :: p700_dif
         real(kind_phys):: wthv,wstar,qstar,thstar,sigmaW,sigmaQT,     &
             sigmaTH,z0,pwmin,pwmax,wmin,wmax,wlv,wtv,went,mindownw
         real(kind_phys):: B,QTn,THLn,THVn,QCn,Un,Vn,QKEn,Wn2,Wn,      &
@@ -6064,7 +6791,15 @@ SUBROUTINE DDMF_JPL(kts,kte,dt,zw,dz,p,              &
 !      enddo
 
       !!![EW: INVJUMP] find 700mb height then subtract trpospheric lapse rate!!!
-      p700_ind = MINLOC(ABS(p-70000),1)!p1D is 70000
+      ! MINLOC(ABS(p-70000),1) as a loop (first minimum; MINLOC is not available in device code)
+      p700_ind = 1
+      p700_dif = ABS(p(kts)-70000)
+      do k = kts+1, kte
+         if (ABS(p(k)-70000) < p700_dif) then
+            p700_dif = ABS(p(k)-70000)
+            p700_ind = k - kts + 1
+         endif
+      enddo
       jump_thetav = thv(p700_ind) - thv(1) - (thv(p700_ind)-thv(qlTop+3))/(ZW(p700_ind)-ZW(qlTop+3))*(ZW(p700_ind)-ZW(qlTop))
       jump_qt = qc(p700_ind) + qv(p700_ind) - qc(1) - qv(1)
       jump_thetal = thl(p700_ind) - thl(1) - (thl(p700_ind)-thl(qlTop+3))/(ZW(p700_ind)-ZW(qlTop+3))*(ZW(p700_ind)-ZW(qlTop))
@@ -6084,9 +6819,11 @@ SUBROUTINE DDMF_JPL(kts,kte,dt,zw,dz,p,              &
       !wstar_dd = mixrad + surface wst
       wst_dd = (0.15 * (wstar**3 + 5*ust**3) + 0.35 * wst_rad**3 ) ** (0.333)
 
+#ifndef _OPENACC
       print*,"qstar=",qstar," thstar=",thstar," wst_dd=",wst_dd
       print*,"F0=",F0," wst_rad=",wst_rad," jump_thv=",jump_thetav
       print*,"entrainment velocity=",went
+#endif
 
       sigmaW  = 0.2*wst_dd  ! 0.8*wst_dd !wst_rad tuning parameter ! 0.5 was good
       sigmaQT = 40  * qstar ! 50 was good
@@ -6281,6 +7018,7 @@ SUBROUTINE SCALE_AWARE(dx,PBL1,Psig_bl,Psig_shcu)
     ! Psig_bl tapers local mixing
     ! Psig_shcu tapers nonlocal mixing
 
+    !$acc routine seq
     real(kind_phys), intent(in)  :: dx,pbl1
     real(kind_phys), intent(out) :: Psig_bl,Psig_shcu
     real(kind_phys)              :: dxdh
@@ -6352,6 +7090,7 @@ SUBROUTINE SCALE_AWARE(dx,PBL1,Psig_bl,Psig_shcu)
      ! stable conditions [z/L ~ O(10)].
       IMPLICIT NONE
 
+    !$acc routine seq
       real(kind_phys), intent(in):: zet
       real(kind_phys):: dummy_0,dummy_1,dummy_11,dummy_2,dummy_22,dummy_3,dummy_33,dummy_4,dummy_44,dummy_psi
       real(kind_phys), parameter :: am_st=6.1, bm_st=2.5, rbm_st=1./bm_st
@@ -6404,6 +7143,7 @@ SUBROUTINE SCALE_AWARE(dx,PBL1,Psig_bl,Psig_shcu)
     ! stable conditions [z/L ~ O(10)].
       IMPLICIT NONE
 
+    !$acc routine seq
       real(kind_phys), intent(in):: zet
       real(kind_phys):: dummy_0,dummy_1,dummy_11,dummy_2,dummy_22,dummy_3,dummy_33,dummy_4,dummy_44,dummy_psi
       real(kind_phys), parameter :: am_st=6.1, bm_st=2.5, rbm_st=1./bm_st
@@ -6450,6 +7190,7 @@ END FUNCTION phih
                &maxKHtopdown,KHtopdown,TKEprodTD              )
 
     !input
+    !$acc routine seq
     integer,         intent(in) :: kte,kts
     real(kind_phys), dimension(kts:kte), intent(in) :: dz1,sqc,sqi,sqw,&
           thl,th1,ex1,p1,rho1,thetav,cldfra_bl1D
