@@ -1132,7 +1132,7 @@ CONTAINS
 !
 !-------------------------------------------------------------------
 
-    !$acc routine seq
+    !$acc routine vector
     integer, intent(in) :: jcol   ! column slice of the workspace
     integer, intent(in)           :: kts,kte
     integer, intent(in)           :: bl_mynn_mixlength
@@ -1156,6 +1156,7 @@ CONTAINS
     integer ::spp_pbl
 
 !> - At first ql, vt and vq are set to zero.
+    !$acc loop vector
     DO k = kts,kte
        ws_ini_ql(k, jcol) = 0.0
        ws_ini_vt(k, jcol) = 0.0
@@ -1176,6 +1177,7 @@ CONTAINS
     IF (INITIALIZE_QKE) THEN
        !qke(kts) = ust**2 * ( b1*pmz )**(2.0/3.0)
        qke(kts) = 1.5 * ust**2 * ( b1*pmz )**(2.0/3.0)
+       !$acc loop seq
        DO k = kts+1,kte
           !qke(k) = 0.0
           !linearly taper off towards top of pbl
@@ -1188,6 +1190,7 @@ CONTAINS
     qsq(kts) = phm*( flq/ust )**2
     cov(kts) = phm*( flt/ust )*( flq/ust )
 !
+    !$acc loop vector private(vkz)
     DO k = kts+1,kte
        vkz = karman*zw(k)
        el (k) = vkz/( 1.0 + vkz/100.0 )
@@ -1202,6 +1205,7 @@ CONTAINS
 !   **  lmax is the iteration count. This is arbitrary.  **
     lmax = 5
 !
+    !$acc loop seq
     DO l = 1,lmax
 !
 !> - call mym_length() to calculate the master length scale.
@@ -1218,6 +1222,7 @@ CONTAINS
             &            bl_mynn_mixlength,       &
             &            edmf_w1,edmf_a1          , jcol)
 !
+       !$acc loop vector private(elq)
        DO k = kts+1,kte
           elq = el(k)*ws_ini_qkw(k, jcol)
           ws_ini_pdk(k, jcol) = elq*( sm(k)*ws_ini_gm(k, jcol) + &
@@ -1240,6 +1245,7 @@ CONTAINS
        qsq(kts) = phm*( flq/ust )**2
        cov(kts) = phm*( flt/ust )*( flq/ust )
 
+       !$acc loop vector private(b1l,tmpq,b2l)
        DO k = kts+1,kte-1
           b1l = b1*0.25*( el(k+1)+el(k) )
           !tmpq=MAX(b1l*( pdk(k+1)+pdk(k) ),qkemin)
@@ -1331,7 +1337,7 @@ CONTAINS
 !
 !-------------------------------------------------------------------
 
-    !$acc routine seq
+    !$acc routine vector
     integer, intent(in)   :: kts,kte
 
 #ifdef HARDCODE_VERTICAL
@@ -1372,6 +1378,8 @@ CONTAINS
     ri3 = 4.0*rf2*smc -2.0*ri2
     ri4 = ri2**2
 !
+    !$acc loop vector private(dzk,afk,abk,duz,dtz,dqz,vtt,vqq,dtq,ri,a2fac,rfc,f1,f2,rf1,rf2,smc, &
+    !$acc   shc,ri1,ri2,ri3,ri4,rf)
     DO k = kts+1,kte
        dzk = 0.5  *( dz(k)+dz(k-1) )
        afk = dz(k)/( dz(k)+dz(k-1) )
@@ -1470,7 +1478,7 @@ CONTAINS
     
 !-------------------------------------------------------------------
 
-    !$acc routine seq
+    !$acc routine vector
     integer, intent(in) :: jcol   ! column slice of the workspace
     integer, intent(in)   :: kts,kte
 
@@ -1544,6 +1552,7 @@ CONTAINS
         h2=h1/2.0                ! 1/4 transition layer depth
 
         qkw(kts) = SQRT(MAX(qke(kts),1.0e-10))
+        !$acc loop seq
         DO k = kts+1,kte
            afk = dz(k)/( dz(k)+dz(k-1) )
            abk = 1.0 -afk
@@ -1573,6 +1582,7 @@ CONTAINS
         el(kts) = 0.0
         zwk1    = zw(kts+1)
 
+        !$acc loop seq
         DO k = kts+1,kte
            zwk = zw(k)              !full-sigma levels
 
@@ -1629,6 +1639,7 @@ CONTAINS
         ws_len_thetaw(kts, jcol)=theta(kts)            !theta at full-sigma levels
         qkw(kts) = SQRT(MAX(qke(kts),1.0e-10))
 
+        !$acc loop seq
         DO k = kts+1,kte
            afk = dz(k)/( dz(k)+dz(k-1) )
            abk = 1.0 -afk
@@ -1666,6 +1677,7 @@ CONTAINS
         CALL boulac_length(kts,kte,zw,dz,ws_len_qtke(:, jcol),ws_len_thetaw(:, jcol),ws_len_elblmin(:, jcol), &
            & ws_len_elblavg(:, jcol))
 
+        !$acc loop seq
         DO k = kts+1,kte
            zwk = zw(k)              !full-sigma levels
 
@@ -1732,6 +1744,7 @@ CONTAINS
         ws_len_qtke(kts, jcol)=MAX(0.5*qke(kts),0.01) !tke at full sigma levels
         qkw(kts) = SQRT(MAX(qke(kts),1.0e-4))
 
+        !$acc loop vector private(afk,abk)
         DO k = kts+1,kte
            afk = dz(k)/( dz(k)+dz(k-1) )
            abk = 1.0 -afk
@@ -1765,6 +1778,7 @@ CONTAINS
         el(kts) = 0.0
         zwk1    = zw(kts+1)
 
+        !$acc loop vector private(zwk,dzk,cldavg,bv,elb_mf,elb,wstar,tau_cloud,wt,elf,els,el_les)
         DO k = kts+1,kte
            zwk = zw(k)              !full-sigma levels
            dzk = 0.5*( dz(k)+dz(k-1) )
@@ -2250,7 +2264,7 @@ CONTAINS
 
 !-------------------------------------------------------------------
 
-    !$acc routine seq
+    !$acc routine vector
     integer, intent(in) :: jcol   ! column slice of the workspace
     integer, intent(in)   :: kts,kte
 
@@ -2337,6 +2351,10 @@ CONTAINS
     &            edmf_w1,edmf_a1                , jcol)
 !
 
+    !$acc loop vector private(dzk,afk,abk,elsq,q3sq,q2sq,sh20,sm20,duz,ri,a2fac,prnum,gmel,ghel, &
+    !$acc   dlsq,qdiv,e1,e2,e3,e4,eden,gmelq,sm25max,sh25max,sm25min,sh25min,shb,t2sq,r2sq,c2sq, &
+    !$acc   t3sq,r3sq,c3sq,vtt,vqq,cw25,auh,aum,adh,adm,aeh,aem,req,rsl,rsl2,wden,clow,cupp,e6c, &
+    !$acc   enum,gamt,gamq,smd,gamv,cldavg,elq,elh)
     DO k = kts+1,kte
        dzk = 0.5  *( dz(k)+dz(k-1) )
        afk = dz(k)/( dz(k)+dz(k-1) )
@@ -2748,6 +2766,7 @@ CONTAINS
     qcd(kte) = 0.0
 
 !
+    !$acc loop seq
     DO k = kts,kte-1
        dzk = dz(k)
        tcd(k) = ( tcd(k+1)-tcd(k) )/( dzk )
@@ -2755,6 +2774,7 @@ CONTAINS
     END DO
 !
     if (spp_pbl==1) then
+       !$acc loop vector
        DO k = kts,kte
           dfm(k)= dfm(k) + dfm(k)* rstoch_col(k) * 1.5 * MAX(exp(-MAX(zw(k)-8000.,0.0)/2000.),0.001)
           dfh(k)= dfh(k) + dfh(k)* rstoch_col(k) * 1.5 * MAX(exp(-MAX(zw(k)-8000.,0.0)/2000.),0.001)
@@ -2827,7 +2847,7 @@ CONTAINS
        &            qWT1D, qDISS1D,bl_mynn_tkebudget, jcol)  !! TKE budget  (Puhales, 2020)
 
 !-------------------------------------------------------------------
-    !$acc routine seq
+    !$acc routine vector
     integer, intent(in) :: jcol   ! column slice of the workspace
     integer, intent(in) :: kts,kte
 
@@ -2866,6 +2886,7 @@ CONTAINS
 !
 !   **  dfq for the TKE is 3.0*dfm.  **
 !
+    !$acc loop vector
     DO k = kts,kte
 !!       qke(k) = MAX(qke(k), 0.0)
        ws_prd_qkw(k, jcol) = SQRT( MAX( qke(k), 0.0 ) )
@@ -2880,6 +2901,7 @@ CONTAINS
     ws_prd_rhoinv(kts, jcol)=1./rho(kts)
     ws_prd_kqdz(kts, jcol)  =ws_prd_rhoz(kts, jcol)*ws_prd_df3q(kts, jcol)
     ws_prd_kmdz(kts, jcol)  =ws_prd_rhoz(kts, jcol)*dfq(kts)
+    !$acc loop vector
     DO k=kts+1,kte
        ws_prd_rhoz(k, jcol)  =(rho(k)*dz(k-1) + rho(k-1)*dz(k))/(dz(k-1)+dz(k))
        ws_prd_rhoz(k, jcol)  =  MAX(ws_prd_rhoz(k, jcol),1E-4)
@@ -2892,6 +2914,7 @@ CONTAINS
     ws_prd_kmdz(kte+1, jcol)=ws_prd_rhoz(kte+1, jcol)*dfq(kte)
 
     !stability criteria for mf
+    !$acc loop vector
     DO k=kts+1,kte-1
        ws_prd_kqdz(k, jcol) = MAX(ws_prd_kqdz(k, jcol),  0.5* s_aw(k))
        ws_prd_kqdz(k, jcol) = MAX(ws_prd_kqdz(k, jcol), -0.5*(s_aw(k)-s_aw(k+1)))
@@ -2918,6 +2941,7 @@ CONTAINS
 !
 !   **  Prediction of twice the turbulent kinetic energy  **
 !!    DO k = kts+1,kte-1
+    !$acc loop vector private(b1l)
     DO k = kts,kte-1
        b1l = b1*0.5*( el(k+1)+el(k) )
        ws_prd_bp(k, jcol) = 2.*ws_prd_qkw(k, jcol) / b1l
@@ -2930,6 +2954,7 @@ CONTAINS
 !!    d(1)=0.
 
 ! Since df3q(kts)=0.0, a(1)=0.0 and b(1)=1.+dtz(k)*df3q(k+1)+bp(k)*delt.
+    !$acc loop vector
     DO k=kts,kte-1
 !       a(k-kts+1)=-dtz(k)*df3q(k)
 !       b(k-kts+1)=1.+dtz(k)*(df3q(k)+df3q(k+1))+bp(k)*delt
@@ -2974,6 +2999,7 @@ CONTAINS
 !    CALL tridiag(kte,a,b,c,d)
     CALL tridiag2(kte,ws_prd_a(:, jcol),ws_prd_b(:, jcol),ws_prd_c(:, jcol),ws_prd_d(:, jcol),ws_prd_x(:, jcol), jcol)
 
+    !$acc loop vector
     DO k=kts,kte
 !       qke(k)=max(d(k-kts+1), 1.e-4)
        qke(k)=max(ws_prd_x(k, jcol), 1.e-4)
@@ -2993,6 +3019,7 @@ CONTAINS
             &  + 0.5*ws_prd_rhoinv(k, jcol)*(s_aw(k+1)*ws_prd_tke_up(k+1, jcol)          &
             &  +      (s_aw(k+1)-s_aw(k))*ws_prd_tke_up(k, jcol)            &
             &  +      (s_awqke(k)-s_awqke(k+1)))*onoff) !unstaggered
+        !$acc loop vector
         DO k=kts+1,kte-1
             qWT1D(k)=ws_prd_dzinv(k, jcol)*(                                &
             & (ws_prd_kqdz(k+1, jcol)*(ws_prd_tke_up(k+1, jcol)-ws_prd_tke_up(k, jcol))-ws_prd_kqdz(k, &
@@ -3014,6 +3041,7 @@ CONTAINS
     IF ( closure > 2.5 ) THEN
 
        !   **  Prediction of the moisture variance  **
+       !$acc loop vector private(b2l)
        DO k = kts,kte-1
           b2l   = b2*0.5*( el(k+1)+el(k) )
           ws_prd_bp(k, jcol) = 2.*ws_prd_qkw(k, jcol) / b2l
@@ -3027,6 +3055,7 @@ CONTAINS
        !d(1)=0.
 
        ! Since dfq(kts)=0.0, a(1)=0.0 and b(1)=1.+dtz(k)*dfq(k+1)+bp(k)*delt.
+       !$acc loop vector
        DO k=kts,kte-1
           ws_prd_a(k, jcol)=   - ws_prd_dtz(k, jcol)*ws_prd_kmdz(k, jcol)*ws_prd_rhoinv(k, jcol)
           ws_prd_b(k, jcol)=1. + ws_prd_dtz(k, jcol)*(ws_prd_kmdz(k, jcol)+ws_prd_kmdz(k+1, jcol))*ws_prd_rhoinv(k, &
@@ -3043,12 +3072,14 @@ CONTAINS
 !       CALL tridiag(kte,a,b,c,d)
     CALL tridiag2(kte,ws_prd_a(:, jcol),ws_prd_b(:, jcol),ws_prd_c(:, jcol),ws_prd_d(:, jcol),ws_prd_x(:, jcol), jcol)
        
+       !$acc loop vector
        DO k=kts,kte
           !qsq(k)=d(k-kts+1)
           qsq(k)=MAX(ws_prd_x(k, jcol),1e-17)
        ENDDO
     ELSE
        !level 2.5 - use level 2 diagnostic
+       !$acc loop vector private(b2l)
        DO k = kts,kte-1
           IF ( ws_prd_qkw(k, jcol) .LE. 0.0 ) THEN
              b2l = 0.0
@@ -3067,6 +3098,7 @@ CONTAINS
 !
 !   **  Prediction of the temperature variance  **
 !!       DO k = kts+1,kte-1
+       !$acc loop vector private(b2l)
        DO k = kts,kte-1
           b2l = b2*0.5*( el(k+1)+el(k) )
           ws_prd_bp(k, jcol) = 2.*ws_prd_qkw(k, jcol) / b2l
@@ -3081,6 +3113,7 @@ CONTAINS
 !!       d(1)=0.
 
 ! Since dfq(kts)=0.0, a(1)=0.0 and b(1)=1.+dtz(k)*dfq(k+1)+bp(k)*delt.
+       !$acc loop vector
        DO k=kts,kte-1
           !a(k-kts+1)=-dtz(k)*dfq(k)
           !b(k-kts+1)=1.+dtz(k)*(dfq(k)+dfq(k+1))+bp(k)*delt
@@ -3109,6 +3142,7 @@ CONTAINS
 !       CALL tridiag(kte,a,b,c,d)
        CALL tridiag2(kte,ws_prd_a(:, jcol),ws_prd_b(:, jcol),ws_prd_c(:, jcol),ws_prd_d(:, jcol),ws_prd_x(:, jcol), jcol)
 
+       !$acc loop vector
        DO k=kts,kte
 !          tsq(k)=d(k-kts+1)
            tsq(k)=ws_prd_x(k, jcol)
@@ -3116,6 +3150,7 @@ CONTAINS
 
 !   **  Prediction of the temperature-moisture covariance  **
 !!       DO k = kts+1,kte-1
+       !$acc loop vector private(b2l)
        DO k = kts,kte-1
           b2l = b2*0.5*( el(k+1)+el(k) )
           ws_prd_bp(k, jcol) = 2.*ws_prd_qkw(k, jcol) / b2l
@@ -3130,6 +3165,7 @@ CONTAINS
 !!       d(1)=0.
 
 ! Since dfq(kts)=0.0, a(1)=0.0 and b(1)=1.+dtz(k)*dfq(k+1)+bp(k)*delt.
+       !$acc loop vector
        DO k=kts,kte-1
           !a(k-kts+1)=-dtz(k)*dfq(k)
           !b(k-kts+1)=1.+dtz(k)*(dfq(k)+dfq(k+1))+bp(k)*delt
@@ -3158,6 +3194,7 @@ CONTAINS
 !       CALL tridiag(kte,a,b,c,d)
     CALL tridiag2(kte,ws_prd_a(:, jcol),ws_prd_b(:, jcol),ws_prd_c(:, jcol),ws_prd_d(:, jcol),ws_prd_x(:, jcol), jcol)
        
+       !$acc loop vector
        DO k=kts,kte
 !          cov(k)=d(k-kts+1)
           cov(k)=ws_prd_x(k, jcol)
@@ -3166,6 +3203,7 @@ CONTAINS
     ELSE
 
        !Not level 3 - default to level 2 diagnostic
+       !$acc loop vector private(b2l)
        DO k = kts,kte-1
           IF ( ws_prd_qkw(k, jcol) .LE. 0.0 ) THEN
              b2l = 0.0
