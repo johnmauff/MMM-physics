@@ -46,6 +46,9 @@
  real(kind=kind_phys):: ralfdcp
  real(kind=kind_phys):: vtmpc1
  real(kind=kind_phys):: zrg
+ !--- constants set in cu_ntiedtke_init, read in device code (gpu-port-mmm-ntiedtke)
+ !$acc declare create(alf,als,alv,cpd,g,rd,rv,rcpd,c2es)
+ !$acc declare create(c5les,c5ies,r5alvcp,r5alscp,ralvdcp,ralsdcp,ralfdcp,vtmpc1,zrg)
 
  logical,parameter:: nonequil = .true.
  logical,parameter:: lmfpen   = .true.
@@ -58,10 +61,456 @@
 !=================================================================================================================
  end module cu_ntiedtke_common
 !=================================================================================================================
+ module cu_ntiedtke_workspace
+!--- persistent work arrays of cu_ntiedtke_run and the cumastrn call tree, formerly their
+!    automatic arrays (gpu-port-mmm-ntiedtke). Shapes as before, (ncol[,nlev]): with one GPU
+!    thread per column each thread uses its own row. Allocated (and created on the device) by
+!    cu_ntiedtke_ws_ensure, reallocated only when ncol or nlev change.
+ use ccpp_kind_types,only: kind_phys
+ implicit none
+ save
+ private
+ public:: cu_ntiedtke_ws_ensure
+ public:: ws_ent_zentr,ws_duv_zdudt,ws_duv_zdvdt,ws_duv_zdp,ws_duv_zuen,ws_duv_zven
+ public:: ws_duv_zmfuu,ws_duv_zmfdu,ws_duv_zmfuv,ws_duv_zmfdv,ws_dtq_zdtdt,ws_dtq_zdqdt
+ public:: ws_dtq_zdp,ws_flx_idbas,ws_flx_rhevap,ws_ddr_llo2,ws_ddr_itopde,ws_ddr_zdmfen
+ public:: ws_ddr_zdmfde,ws_ddr_zcond,ws_ddr_zoentr,ws_ddr_zbuoy,ws_ddr_zph,ws_dlf_llo2
+ public:: ws_dlf_ikhsmin,ws_dlf_zcond,ws_dlf_zph,ws_dlf_zhsmin,ws_dlf_ztenwb,ws_dlf_zqenwb
+ public:: ws_asc_loflag,ws_asc_llo1,ws_asc_jlx,ws_asc_eta,ws_asc_dz,ws_asc_zoentr
+ public:: ws_asc_zdpmean,ws_asc_zph,ws_asc_zdmfen,ws_asc_zdmfde,ws_asc_zmfuu,ws_asc_zmfuv
+ public:: ws_asc_zpbase,ws_asc_zqold,ws_asc_zluold,ws_asc_zprecip,ws_asc_zlrain,ws_asc_zbuo
+ public:: ws_asc_kup,ws_asc_zodetr,ws_asc_pdmfen,ws_typ_lldcum,ws_typ_loflag,ws_typ_deepflag
+ public:: ws_typ_resetflag,ws_typ_kctop,ws_typ_kcbot,ws_typ_zcbase,ws_typ_itoppacel,ws_typ_klab
+ public:: ws_typ_eta,ws_typ_dz,ws_typ_coef,ws_typ_zqold,ws_typ_zph,ws_typ_dh
+ public:: ws_typ_dhen,ws_typ_kup,ws_typ_vptu,ws_typ_vten,ws_typ_ptu,ws_typ_pqu
+ public:: ws_typ_plu,ws_typ_zbuo,ws_typ_abuoy,ws_typ_plude,ws_ini_loflag,ws_ini_zph
+ public:: ws_ini_zwmax,ws_mst_loddraf,ws_mst_llo2,ws_mst_kdpl,ws_mst_idtop,ws_mst_ictop0
+ public:: ws_mst_ilwmin,ws_mst_ilab,ws_mst_zmfs,ws_mst_zsfl,ws_mst_zcape,ws_mst_zcape1
+ public:: ws_mst_zcape2,ws_mst_ztauc,ws_mst_ztaubl,ws_mst_zheat,ws_mst_wup,ws_mst_zdqcv
+ public:: ws_mst_wbase,ws_mst_zmfuub,ws_mst_upbl,ws_mst_zhcbase,ws_mst_zmfub,ws_mst_zmfub1
+ public:: ws_mst_zdhpbl,ws_mst_zmfuvb,ws_mst_zsum12,ws_mst_zsum22,ws_mst_zrfl,ws_mst_pmfude_rate
+ public:: ws_mst_pmfdde_rate,ws_mst_zdpmel,ws_mst_zmfuus,ws_mst_zmfdus,ws_mst_zuv2,ws_mst_ztenu
+ public:: ws_mst_ztenv,ws_mst_ztenh,ws_mst_zqenh,ws_mst_zqsenh,ws_mst_ztd,ws_mst_zqd
+ public:: ws_mst_zmfus,ws_mst_zmfds,ws_mst_zmfuq,ws_mst_zmfdq,ws_mst_zdmfup,ws_mst_zdmfdp
+ public:: ws_mst_zmful,ws_mst_zuu,ws_mst_zvu,ws_mst_zud,ws_mst_zvd,ws_mst_zlglac
+ public:: ws_mst_pmflxr,ws_mst_pmflxs,ws_run_locum,ws_run_icbot,ws_run_ictop,ws_run_ktype
+ public:: ws_run_pqhfl,ws_run_prsfc,ws_run_pssfc,ws_run_phhfl,ws_run_zrain,ws_run_scale_fac
+ public:: ws_run_scale_fac2,ws_run_pum1,ws_run_pvm1,ws_run_ztt,ws_run_ptte,ws_run_pqte
+ public:: ws_run_pvom,ws_run_pvol,ws_run_pverv,ws_run_pgeo,ws_run_zqq,ws_run_pcte
+ public:: ws_run_ztp1,ws_run_zqp1,ws_run_ztu,ws_run_zqu,ws_run_zlu,ws_run_zlude
+ public:: ws_run_zmfu,ws_run_zmfd,ws_run_zqsat,ws_run_pgeoh
+ real(kind=kind_phys),allocatable,dimension(:):: ws_ent_zentr
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_duv_zdudt
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_duv_zdvdt
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_duv_zdp
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_duv_zuen
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_duv_zven
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_duv_zmfuu
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_duv_zmfdu
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_duv_zmfuv
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_duv_zmfdv
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_dtq_zdtdt
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_dtq_zdqdt
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_dtq_zdp
+ integer,allocatable,dimension(:):: ws_flx_idbas
+ real(kind=kind_phys),allocatable,dimension(:):: ws_flx_rhevap
+ logical,allocatable,dimension(:):: ws_ddr_llo2
+ integer,allocatable,dimension(:):: ws_ddr_itopde
+ real(kind=kind_phys),allocatable,dimension(:):: ws_ddr_zdmfen
+ real(kind=kind_phys),allocatable,dimension(:):: ws_ddr_zdmfde
+ real(kind=kind_phys),allocatable,dimension(:):: ws_ddr_zcond
+ real(kind=kind_phys),allocatable,dimension(:):: ws_ddr_zoentr
+ real(kind=kind_phys),allocatable,dimension(:):: ws_ddr_zbuoy
+ real(kind=kind_phys),allocatable,dimension(:):: ws_ddr_zph
+ logical,allocatable,dimension(:):: ws_dlf_llo2
+ integer,allocatable,dimension(:):: ws_dlf_ikhsmin
+ real(kind=kind_phys),allocatable,dimension(:):: ws_dlf_zcond
+ real(kind=kind_phys),allocatable,dimension(:):: ws_dlf_zph
+ real(kind=kind_phys),allocatable,dimension(:):: ws_dlf_zhsmin
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_dlf_ztenwb
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_dlf_zqenwb
+ logical,allocatable,dimension(:):: ws_asc_loflag
+ logical,allocatable,dimension(:):: ws_asc_llo1
+ integer,allocatable,dimension(:):: ws_asc_jlx
+ real(kind=kind_phys),allocatable,dimension(:):: ws_asc_eta
+ real(kind=kind_phys),allocatable,dimension(:):: ws_asc_dz
+ real(kind=kind_phys),allocatable,dimension(:):: ws_asc_zoentr
+ real(kind=kind_phys),allocatable,dimension(:):: ws_asc_zdpmean
+ real(kind=kind_phys),allocatable,dimension(:):: ws_asc_zph
+ real(kind=kind_phys),allocatable,dimension(:):: ws_asc_zdmfen
+ real(kind=kind_phys),allocatable,dimension(:):: ws_asc_zdmfde
+ real(kind=kind_phys),allocatable,dimension(:):: ws_asc_zmfuu
+ real(kind=kind_phys),allocatable,dimension(:):: ws_asc_zmfuv
+ real(kind=kind_phys),allocatable,dimension(:):: ws_asc_zpbase
+ real(kind=kind_phys),allocatable,dimension(:):: ws_asc_zqold
+ real(kind=kind_phys),allocatable,dimension(:):: ws_asc_zluold
+ real(kind=kind_phys),allocatable,dimension(:):: ws_asc_zprecip
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_asc_zlrain
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_asc_zbuo
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_asc_kup
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_asc_zodetr
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_asc_pdmfen
+ logical,allocatable,dimension(:):: ws_typ_lldcum
+ logical,allocatable,dimension(:):: ws_typ_loflag
+ logical,allocatable,dimension(:):: ws_typ_deepflag
+ logical,allocatable,dimension(:):: ws_typ_resetflag
+ integer,allocatable,dimension(:):: ws_typ_kctop
+ integer,allocatable,dimension(:):: ws_typ_kcbot
+ integer,allocatable,dimension(:):: ws_typ_zcbase
+ integer,allocatable,dimension(:):: ws_typ_itoppacel
+ integer,allocatable,dimension(:,:):: ws_typ_klab
+ real(kind=kind_phys),allocatable,dimension(:):: ws_typ_eta
+ real(kind=kind_phys),allocatable,dimension(:):: ws_typ_dz
+ real(kind=kind_phys),allocatable,dimension(:):: ws_typ_coef
+ real(kind=kind_phys),allocatable,dimension(:):: ws_typ_zqold
+ real(kind=kind_phys),allocatable,dimension(:):: ws_typ_zph
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_typ_dh
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_typ_dhen
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_typ_kup
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_typ_vptu
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_typ_vten
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_typ_ptu
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_typ_pqu
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_typ_plu
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_typ_zbuo
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_typ_abuoy
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_typ_plude
+ logical,allocatable,dimension(:):: ws_ini_loflag
+ real(kind=kind_phys),allocatable,dimension(:):: ws_ini_zph
+ real(kind=kind_phys),allocatable,dimension(:):: ws_ini_zwmax
+ logical,allocatable,dimension(:):: ws_mst_loddraf
+ logical,allocatable,dimension(:):: ws_mst_llo2
+ integer,allocatable,dimension(:):: ws_mst_kdpl
+ integer,allocatable,dimension(:):: ws_mst_idtop
+ integer,allocatable,dimension(:):: ws_mst_ictop0
+ integer,allocatable,dimension(:):: ws_mst_ilwmin
+ integer,allocatable,dimension(:,:):: ws_mst_ilab
+ real(kind=kind_phys),allocatable,dimension(:):: ws_mst_zmfs
+ real(kind=kind_phys),allocatable,dimension(:):: ws_mst_zsfl
+ real(kind=kind_phys),allocatable,dimension(:):: ws_mst_zcape
+ real(kind=kind_phys),allocatable,dimension(:):: ws_mst_zcape1
+ real(kind=kind_phys),allocatable,dimension(:):: ws_mst_zcape2
+ real(kind=kind_phys),allocatable,dimension(:):: ws_mst_ztauc
+ real(kind=kind_phys),allocatable,dimension(:):: ws_mst_ztaubl
+ real(kind=kind_phys),allocatable,dimension(:):: ws_mst_zheat
+ real(kind=kind_phys),allocatable,dimension(:):: ws_mst_wup
+ real(kind=kind_phys),allocatable,dimension(:):: ws_mst_zdqcv
+ real(kind=kind_phys),allocatable,dimension(:):: ws_mst_wbase
+ real(kind=kind_phys),allocatable,dimension(:):: ws_mst_zmfuub
+ real(kind=kind_phys),allocatable,dimension(:):: ws_mst_upbl
+ real(kind=kind_phys),allocatable,dimension(:):: ws_mst_zhcbase
+ real(kind=kind_phys),allocatable,dimension(:):: ws_mst_zmfub
+ real(kind=kind_phys),allocatable,dimension(:):: ws_mst_zmfub1
+ real(kind=kind_phys),allocatable,dimension(:):: ws_mst_zdhpbl
+ real(kind=kind_phys),allocatable,dimension(:):: ws_mst_zmfuvb
+ real(kind=kind_phys),allocatable,dimension(:):: ws_mst_zsum12
+ real(kind=kind_phys),allocatable,dimension(:):: ws_mst_zsum22
+ real(kind=kind_phys),allocatable,dimension(:):: ws_mst_zrfl
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_mst_pmfude_rate
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_mst_pmfdde_rate
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_mst_zdpmel
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_mst_zmfuus
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_mst_zmfdus
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_mst_zuv2
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_mst_ztenu
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_mst_ztenv
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_mst_ztenh
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_mst_zqenh
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_mst_zqsenh
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_mst_ztd
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_mst_zqd
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_mst_zmfus
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_mst_zmfds
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_mst_zmfuq
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_mst_zmfdq
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_mst_zdmfup
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_mst_zdmfdp
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_mst_zmful
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_mst_zuu
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_mst_zvu
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_mst_zud
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_mst_zvd
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_mst_zlglac
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_mst_pmflxr
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_mst_pmflxs
+ logical,allocatable,dimension(:):: ws_run_locum
+ integer,allocatable,dimension(:):: ws_run_icbot
+ integer,allocatable,dimension(:):: ws_run_ictop
+ integer,allocatable,dimension(:):: ws_run_ktype
+ real(kind=kind_phys),allocatable,dimension(:):: ws_run_pqhfl
+ real(kind=kind_phys),allocatable,dimension(:):: ws_run_prsfc
+ real(kind=kind_phys),allocatable,dimension(:):: ws_run_pssfc
+ real(kind=kind_phys),allocatable,dimension(:):: ws_run_phhfl
+ real(kind=kind_phys),allocatable,dimension(:):: ws_run_zrain
+ real(kind=kind_phys),allocatable,dimension(:):: ws_run_scale_fac
+ real(kind=kind_phys),allocatable,dimension(:):: ws_run_scale_fac2
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_pum1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_pvm1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_ztt
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_ptte
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_pqte
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_pvom
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_pvol
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_pverv
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_pgeo
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_zqq
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_pcte
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_ztp1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_zqp1
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_ztu
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_zqu
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_zlu
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_zlude
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_zmfu
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_zmfd
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_zqsat
+ real(kind=kind_phys),allocatable,dimension(:,:):: ws_run_pgeoh
+ !$acc declare create(ws_ent_zentr,ws_duv_zdudt,ws_duv_zdvdt,ws_duv_zdp,ws_duv_zuen)
+ !$acc declare create(ws_duv_zven,ws_duv_zmfuu,ws_duv_zmfdu,ws_duv_zmfuv,ws_duv_zmfdv)
+ !$acc declare create(ws_dtq_zdtdt,ws_dtq_zdqdt,ws_dtq_zdp,ws_flx_idbas,ws_flx_rhevap)
+ !$acc declare create(ws_ddr_llo2,ws_ddr_itopde,ws_ddr_zdmfen,ws_ddr_zdmfde,ws_ddr_zcond)
+ !$acc declare create(ws_ddr_zoentr,ws_ddr_zbuoy,ws_ddr_zph,ws_dlf_llo2,ws_dlf_ikhsmin)
+ !$acc declare create(ws_dlf_zcond,ws_dlf_zph,ws_dlf_zhsmin,ws_dlf_ztenwb,ws_dlf_zqenwb)
+ !$acc declare create(ws_asc_loflag,ws_asc_llo1,ws_asc_jlx,ws_asc_eta,ws_asc_dz)
+ !$acc declare create(ws_asc_zoentr,ws_asc_zdpmean,ws_asc_zph,ws_asc_zdmfen,ws_asc_zdmfde)
+ !$acc declare create(ws_asc_zmfuu,ws_asc_zmfuv,ws_asc_zpbase,ws_asc_zqold,ws_asc_zluold)
+ !$acc declare create(ws_asc_zprecip,ws_asc_zlrain,ws_asc_zbuo,ws_asc_kup,ws_asc_zodetr)
+ !$acc declare create(ws_asc_pdmfen,ws_typ_lldcum,ws_typ_loflag,ws_typ_deepflag,ws_typ_resetflag)
+ !$acc declare create(ws_typ_kctop,ws_typ_kcbot,ws_typ_zcbase,ws_typ_itoppacel,ws_typ_klab)
+ !$acc declare create(ws_typ_eta,ws_typ_dz,ws_typ_coef,ws_typ_zqold,ws_typ_zph)
+ !$acc declare create(ws_typ_dh,ws_typ_dhen,ws_typ_kup,ws_typ_vptu,ws_typ_vten)
+ !$acc declare create(ws_typ_ptu,ws_typ_pqu,ws_typ_plu,ws_typ_zbuo,ws_typ_abuoy)
+ !$acc declare create(ws_typ_plude,ws_ini_loflag,ws_ini_zph,ws_ini_zwmax,ws_mst_loddraf)
+ !$acc declare create(ws_mst_llo2,ws_mst_kdpl,ws_mst_idtop,ws_mst_ictop0,ws_mst_ilwmin)
+ !$acc declare create(ws_mst_ilab,ws_mst_zmfs,ws_mst_zsfl,ws_mst_zcape,ws_mst_zcape1)
+ !$acc declare create(ws_mst_zcape2,ws_mst_ztauc,ws_mst_ztaubl,ws_mst_zheat,ws_mst_wup)
+ !$acc declare create(ws_mst_zdqcv,ws_mst_wbase,ws_mst_zmfuub,ws_mst_upbl,ws_mst_zhcbase)
+ !$acc declare create(ws_mst_zmfub,ws_mst_zmfub1,ws_mst_zdhpbl,ws_mst_zmfuvb,ws_mst_zsum12)
+ !$acc declare create(ws_mst_zsum22,ws_mst_zrfl,ws_mst_pmfude_rate,ws_mst_pmfdde_rate,ws_mst_zdpmel)
+ !$acc declare create(ws_mst_zmfuus,ws_mst_zmfdus,ws_mst_zuv2,ws_mst_ztenu,ws_mst_ztenv)
+ !$acc declare create(ws_mst_ztenh,ws_mst_zqenh,ws_mst_zqsenh,ws_mst_ztd,ws_mst_zqd)
+ !$acc declare create(ws_mst_zmfus,ws_mst_zmfds,ws_mst_zmfuq,ws_mst_zmfdq,ws_mst_zdmfup)
+ !$acc declare create(ws_mst_zdmfdp,ws_mst_zmful,ws_mst_zuu,ws_mst_zvu,ws_mst_zud)
+ !$acc declare create(ws_mst_zvd,ws_mst_zlglac,ws_mst_pmflxr,ws_mst_pmflxs,ws_run_locum)
+ !$acc declare create(ws_run_icbot,ws_run_ictop,ws_run_ktype,ws_run_pqhfl,ws_run_prsfc)
+ !$acc declare create(ws_run_pssfc,ws_run_phhfl,ws_run_zrain,ws_run_scale_fac,ws_run_scale_fac2)
+ !$acc declare create(ws_run_pum1,ws_run_pvm1,ws_run_ztt,ws_run_ptte,ws_run_pqte)
+ !$acc declare create(ws_run_pvom,ws_run_pvol,ws_run_pverv,ws_run_pgeo,ws_run_zqq)
+ !$acc declare create(ws_run_pcte,ws_run_ztp1,ws_run_zqp1,ws_run_ztu,ws_run_zqu)
+ !$acc declare create(ws_run_zlu,ws_run_zlude,ws_run_zmfu,ws_run_zmfd,ws_run_zqsat)
+ !$acc declare create(ws_run_pgeoh)
+
+ contains
+
+ subroutine cu_ntiedtke_ws_ensure(ncol,nlev)
+ !! Makes sure the workspace has ncol columns and nlev levels.
+ integer,intent(in):: ncol,nlev
+ if (allocated(ws_duv_zdudt)) then
+    if (size(ws_duv_zdudt,1) == ncol .and. size(ws_duv_zdudt,2) == nlev) return
+    deallocate(ws_ent_zentr,ws_duv_zdudt,ws_duv_zdvdt,ws_duv_zdp,ws_duv_zuen,ws_duv_zven)
+    deallocate(ws_duv_zmfuu,ws_duv_zmfdu,ws_duv_zmfuv,ws_duv_zmfdv,ws_dtq_zdtdt,ws_dtq_zdqdt)
+    deallocate(ws_dtq_zdp,ws_flx_idbas,ws_flx_rhevap,ws_ddr_llo2,ws_ddr_itopde,ws_ddr_zdmfen)
+    deallocate(ws_ddr_zdmfde,ws_ddr_zcond,ws_ddr_zoentr,ws_ddr_zbuoy,ws_ddr_zph,ws_dlf_llo2)
+    deallocate(ws_dlf_ikhsmin,ws_dlf_zcond,ws_dlf_zph,ws_dlf_zhsmin,ws_dlf_ztenwb,ws_dlf_zqenwb)
+    deallocate(ws_asc_loflag,ws_asc_llo1,ws_asc_jlx,ws_asc_eta,ws_asc_dz,ws_asc_zoentr)
+    deallocate(ws_asc_zdpmean,ws_asc_zph,ws_asc_zdmfen,ws_asc_zdmfde,ws_asc_zmfuu,ws_asc_zmfuv)
+    deallocate(ws_asc_zpbase,ws_asc_zqold,ws_asc_zluold,ws_asc_zprecip,ws_asc_zlrain,ws_asc_zbuo)
+    deallocate(ws_asc_kup,ws_asc_zodetr,ws_asc_pdmfen,ws_typ_lldcum,ws_typ_loflag,ws_typ_deepflag)
+    deallocate(ws_typ_resetflag,ws_typ_kctop,ws_typ_kcbot,ws_typ_zcbase,ws_typ_itoppacel,ws_typ_klab)
+    deallocate(ws_typ_eta,ws_typ_dz,ws_typ_coef,ws_typ_zqold,ws_typ_zph,ws_typ_dh)
+    deallocate(ws_typ_dhen,ws_typ_kup,ws_typ_vptu,ws_typ_vten,ws_typ_ptu,ws_typ_pqu)
+    deallocate(ws_typ_plu,ws_typ_zbuo,ws_typ_abuoy,ws_typ_plude,ws_ini_loflag,ws_ini_zph)
+    deallocate(ws_ini_zwmax,ws_mst_loddraf,ws_mst_llo2,ws_mst_kdpl,ws_mst_idtop,ws_mst_ictop0)
+    deallocate(ws_mst_ilwmin,ws_mst_ilab,ws_mst_zmfs,ws_mst_zsfl,ws_mst_zcape,ws_mst_zcape1)
+    deallocate(ws_mst_zcape2,ws_mst_ztauc,ws_mst_ztaubl,ws_mst_zheat,ws_mst_wup,ws_mst_zdqcv)
+    deallocate(ws_mst_wbase,ws_mst_zmfuub,ws_mst_upbl,ws_mst_zhcbase,ws_mst_zmfub,ws_mst_zmfub1)
+    deallocate(ws_mst_zdhpbl,ws_mst_zmfuvb,ws_mst_zsum12,ws_mst_zsum22,ws_mst_zrfl,ws_mst_pmfude_rate)
+    deallocate(ws_mst_pmfdde_rate,ws_mst_zdpmel,ws_mst_zmfuus,ws_mst_zmfdus,ws_mst_zuv2,ws_mst_ztenu)
+    deallocate(ws_mst_ztenv,ws_mst_ztenh,ws_mst_zqenh,ws_mst_zqsenh,ws_mst_ztd,ws_mst_zqd)
+    deallocate(ws_mst_zmfus,ws_mst_zmfds,ws_mst_zmfuq,ws_mst_zmfdq,ws_mst_zdmfup,ws_mst_zdmfdp)
+    deallocate(ws_mst_zmful,ws_mst_zuu,ws_mst_zvu,ws_mst_zud,ws_mst_zvd,ws_mst_zlglac)
+    deallocate(ws_mst_pmflxr,ws_mst_pmflxs,ws_run_locum,ws_run_icbot,ws_run_ictop,ws_run_ktype)
+    deallocate(ws_run_pqhfl,ws_run_prsfc,ws_run_pssfc,ws_run_phhfl,ws_run_zrain,ws_run_scale_fac)
+    deallocate(ws_run_scale_fac2,ws_run_pum1,ws_run_pvm1,ws_run_ztt,ws_run_ptte,ws_run_pqte)
+    deallocate(ws_run_pvom,ws_run_pvol,ws_run_pverv,ws_run_pgeo,ws_run_zqq,ws_run_pcte)
+    deallocate(ws_run_ztp1,ws_run_zqp1,ws_run_ztu,ws_run_zqu,ws_run_zlu,ws_run_zlude)
+    deallocate(ws_run_zmfu,ws_run_zmfd,ws_run_zqsat,ws_run_pgeoh)
+ endif
+ allocate(ws_ent_zentr(ncol))
+ allocate(ws_duv_zdudt(ncol,nlev))
+ allocate(ws_duv_zdvdt(ncol,nlev))
+ allocate(ws_duv_zdp(ncol,nlev))
+ allocate(ws_duv_zuen(ncol,nlev))
+ allocate(ws_duv_zven(ncol,nlev))
+ allocate(ws_duv_zmfuu(ncol,nlev))
+ allocate(ws_duv_zmfdu(ncol,nlev))
+ allocate(ws_duv_zmfuv(ncol,nlev))
+ allocate(ws_duv_zmfdv(ncol,nlev))
+ allocate(ws_dtq_zdtdt(ncol,nlev))
+ allocate(ws_dtq_zdqdt(ncol,nlev))
+ allocate(ws_dtq_zdp(ncol,nlev))
+ allocate(ws_flx_idbas(ncol))
+ allocate(ws_flx_rhevap(ncol))
+ allocate(ws_ddr_llo2(ncol))
+ allocate(ws_ddr_itopde(ncol))
+ allocate(ws_ddr_zdmfen(ncol))
+ allocate(ws_ddr_zdmfde(ncol))
+ allocate(ws_ddr_zcond(ncol))
+ allocate(ws_ddr_zoentr(ncol))
+ allocate(ws_ddr_zbuoy(ncol))
+ allocate(ws_ddr_zph(ncol))
+ allocate(ws_dlf_llo2(ncol))
+ allocate(ws_dlf_ikhsmin(ncol))
+ allocate(ws_dlf_zcond(ncol))
+ allocate(ws_dlf_zph(ncol))
+ allocate(ws_dlf_zhsmin(ncol))
+ allocate(ws_dlf_ztenwb(ncol,nlev))
+ allocate(ws_dlf_zqenwb(ncol,nlev))
+ allocate(ws_asc_loflag(ncol))
+ allocate(ws_asc_llo1(ncol))
+ allocate(ws_asc_jlx(ncol))
+ allocate(ws_asc_eta(ncol))
+ allocate(ws_asc_dz(ncol))
+ allocate(ws_asc_zoentr(ncol))
+ allocate(ws_asc_zdpmean(ncol))
+ allocate(ws_asc_zph(ncol))
+ allocate(ws_asc_zdmfen(ncol))
+ allocate(ws_asc_zdmfde(ncol))
+ allocate(ws_asc_zmfuu(ncol))
+ allocate(ws_asc_zmfuv(ncol))
+ allocate(ws_asc_zpbase(ncol))
+ allocate(ws_asc_zqold(ncol))
+ allocate(ws_asc_zluold(ncol))
+ allocate(ws_asc_zprecip(ncol))
+ allocate(ws_asc_zlrain(ncol,nlev))
+ allocate(ws_asc_zbuo(ncol,nlev))
+ allocate(ws_asc_kup(ncol,nlev))
+ allocate(ws_asc_zodetr(ncol,nlev))
+ allocate(ws_asc_pdmfen(ncol,nlev))
+ allocate(ws_typ_lldcum(ncol))
+ allocate(ws_typ_loflag(ncol))
+ allocate(ws_typ_deepflag(ncol))
+ allocate(ws_typ_resetflag(ncol))
+ allocate(ws_typ_kctop(ncol))
+ allocate(ws_typ_kcbot(ncol))
+ allocate(ws_typ_zcbase(ncol))
+ allocate(ws_typ_itoppacel(ncol))
+ allocate(ws_typ_klab(ncol,nlev))
+ allocate(ws_typ_eta(ncol))
+ allocate(ws_typ_dz(ncol))
+ allocate(ws_typ_coef(ncol))
+ allocate(ws_typ_zqold(ncol))
+ allocate(ws_typ_zph(ncol))
+ allocate(ws_typ_dh(ncol,nlev))
+ allocate(ws_typ_dhen(ncol,nlev))
+ allocate(ws_typ_kup(ncol,nlev))
+ allocate(ws_typ_vptu(ncol,nlev))
+ allocate(ws_typ_vten(ncol,nlev))
+ allocate(ws_typ_ptu(ncol,nlev))
+ allocate(ws_typ_pqu(ncol,nlev))
+ allocate(ws_typ_plu(ncol,nlev))
+ allocate(ws_typ_zbuo(ncol,nlev))
+ allocate(ws_typ_abuoy(ncol,nlev))
+ allocate(ws_typ_plude(ncol,nlev))
+ allocate(ws_ini_loflag(ncol))
+ allocate(ws_ini_zph(ncol))
+ allocate(ws_ini_zwmax(ncol))
+ allocate(ws_mst_loddraf(ncol))
+ allocate(ws_mst_llo2(ncol))
+ allocate(ws_mst_kdpl(ncol))
+ allocate(ws_mst_idtop(ncol))
+ allocate(ws_mst_ictop0(ncol))
+ allocate(ws_mst_ilwmin(ncol))
+ allocate(ws_mst_ilab(ncol,nlev))
+ allocate(ws_mst_zmfs(ncol))
+ allocate(ws_mst_zsfl(ncol))
+ allocate(ws_mst_zcape(ncol))
+ allocate(ws_mst_zcape1(ncol))
+ allocate(ws_mst_zcape2(ncol))
+ allocate(ws_mst_ztauc(ncol))
+ allocate(ws_mst_ztaubl(ncol))
+ allocate(ws_mst_zheat(ncol))
+ allocate(ws_mst_wup(ncol))
+ allocate(ws_mst_zdqcv(ncol))
+ allocate(ws_mst_wbase(ncol))
+ allocate(ws_mst_zmfuub(ncol))
+ allocate(ws_mst_upbl(ncol))
+ allocate(ws_mst_zhcbase(ncol))
+ allocate(ws_mst_zmfub(ncol))
+ allocate(ws_mst_zmfub1(ncol))
+ allocate(ws_mst_zdhpbl(ncol))
+ allocate(ws_mst_zmfuvb(ncol))
+ allocate(ws_mst_zsum12(ncol))
+ allocate(ws_mst_zsum22(ncol))
+ allocate(ws_mst_zrfl(ncol))
+ allocate(ws_mst_pmfude_rate(ncol,nlev))
+ allocate(ws_mst_pmfdde_rate(ncol,nlev))
+ allocate(ws_mst_zdpmel(ncol,nlev))
+ allocate(ws_mst_zmfuus(ncol,nlev))
+ allocate(ws_mst_zmfdus(ncol,nlev))
+ allocate(ws_mst_zuv2(ncol,nlev))
+ allocate(ws_mst_ztenu(ncol,nlev))
+ allocate(ws_mst_ztenv(ncol,nlev))
+ allocate(ws_mst_ztenh(ncol,nlev))
+ allocate(ws_mst_zqenh(ncol,nlev))
+ allocate(ws_mst_zqsenh(ncol,nlev))
+ allocate(ws_mst_ztd(ncol,nlev))
+ allocate(ws_mst_zqd(ncol,nlev))
+ allocate(ws_mst_zmfus(ncol,nlev))
+ allocate(ws_mst_zmfds(ncol,nlev))
+ allocate(ws_mst_zmfuq(ncol,nlev))
+ allocate(ws_mst_zmfdq(ncol,nlev))
+ allocate(ws_mst_zdmfup(ncol,nlev))
+ allocate(ws_mst_zdmfdp(ncol,nlev))
+ allocate(ws_mst_zmful(ncol,nlev))
+ allocate(ws_mst_zuu(ncol,nlev))
+ allocate(ws_mst_zvu(ncol,nlev))
+ allocate(ws_mst_zud(ncol,nlev))
+ allocate(ws_mst_zvd(ncol,nlev))
+ allocate(ws_mst_zlglac(ncol,nlev))
+ allocate(ws_mst_pmflxr(ncol,nlev+1))
+ allocate(ws_mst_pmflxs(ncol,nlev+1))
+ allocate(ws_run_locum(ncol))
+ allocate(ws_run_icbot(ncol))
+ allocate(ws_run_ictop(ncol))
+ allocate(ws_run_ktype(ncol))
+ allocate(ws_run_pqhfl(ncol))
+ allocate(ws_run_prsfc(ncol))
+ allocate(ws_run_pssfc(ncol))
+ allocate(ws_run_phhfl(ncol))
+ allocate(ws_run_zrain(ncol))
+ allocate(ws_run_scale_fac(ncol))
+ allocate(ws_run_scale_fac2(ncol))
+ allocate(ws_run_pum1(ncol,nlev))
+ allocate(ws_run_pvm1(ncol,nlev))
+ allocate(ws_run_ztt(ncol,nlev))
+ allocate(ws_run_ptte(ncol,nlev))
+ allocate(ws_run_pqte(ncol,nlev))
+ allocate(ws_run_pvom(ncol,nlev))
+ allocate(ws_run_pvol(ncol,nlev))
+ allocate(ws_run_pverv(ncol,nlev))
+ allocate(ws_run_pgeo(ncol,nlev))
+ allocate(ws_run_zqq(ncol,nlev))
+ allocate(ws_run_pcte(ncol,nlev))
+ allocate(ws_run_ztp1(ncol,nlev))
+ allocate(ws_run_zqp1(ncol,nlev))
+ allocate(ws_run_ztu(ncol,nlev))
+ allocate(ws_run_zqu(ncol,nlev))
+ allocate(ws_run_zlu(ncol,nlev))
+ allocate(ws_run_zlude(ncol,nlev))
+ allocate(ws_run_zmfu(ncol,nlev))
+ allocate(ws_run_zmfd(ncol,nlev))
+ allocate(ws_run_zqsat(ncol,nlev))
+ allocate(ws_run_pgeoh(ncol,nlev+1))
+ end subroutine cu_ntiedtke_ws_ensure
+
+ end module cu_ntiedtke_workspace
+!=================================================================================================================
 
  module cu_ntiedtke
  use ccpp_kind_types,only: kind_phys
  use cu_ntiedtke_common
+ use cu_ntiedtke_workspace
 
 
  implicit none
@@ -116,6 +565,8 @@
  ralfdcp = con_xlf*rcpd
  vtmpc1  = con_rv/con_rd-1.0
  zrg     = 1.0/con_grav
+ !$acc update device(alf,als,alv,cpd,g,rd,rv,rcpd,c2es)
+ !$acc update device(c5les,c5ies,r5alvcp,r5alscp,ralvdcp,ralsdcp,ralfdcp,vtmpc1,zrg)
 
  errmsg = 'cu_ntiedtke_init OK'
  errflg = 0
@@ -187,14 +638,16 @@
 
 !--- input arguments:
       integer,intent(in):: lq,km,km1
-      integer,intent(in),dimension(:):: lndj
+      integer,intent(in),dimension(:),contiguous:: lndj
 
       real(kind=kind_phys),intent(in):: dt
-      real(kind=kind_phys),intent(in),dimension(:):: dx
+      real(kind=kind_phys),intent(in),dimension(:),contiguous:: dx
       real(kind=kind_phys),intent(in),dimension(:):: evap,hfx
       real(kind=kind_phys),intent(in),dimension(:,:):: pqvf,ptf
-      real(kind=kind_phys),intent(in),dimension(:,:):: poz,pomg,pap
-      real(kind=kind_phys),intent(in),dimension(:,:):: pzz,paph
+      real(kind=kind_phys),intent(in),dimension(:,:):: poz,pomg
+      real(kind=kind_phys),intent(in),dimension(:,:),contiguous:: pap
+      real(kind=kind_phys),intent(in),dimension(:,:):: pzz
+      real(kind=kind_phys),intent(in),dimension(:,:),contiguous:: paph
 
 !--- inout arguments:
       real(kind=kind_phys),intent(inout),dimension(:):: zprecc
@@ -205,126 +658,142 @@
       integer,intent(out):: errflg
 
 !--- local variables and arrays:
-      logical,dimension(lq):: locum
       integer:: i,j,k
-      integer,dimension(lq):: icbot,ictop,ktype
+      integer:: ib,nblk,jst,jen
 
       real(kind=kind_phys):: ztmst,fliq,fice,ztc,zalf,tt
       real(kind=kind_phys):: ztpp1,zew,zqs,zcor
       real(kind=kind_phys):: dxref
 
-      real(kind=kind_phys),dimension(lq):: pqhfl,prsfc,pssfc,phhfl,zrain
-      real(kind=kind_phys),dimension(lq):: scale_fac,scale_fac2
 
-      real(kind=kind_phys),dimension(lq,km):: pum1,pvm1,ztt,ptte,pqte,pvom,pvol,pverv,pgeo
-      real(kind=kind_phys),dimension(lq,km):: zqq,pcte
-      real(kind=kind_phys),dimension(lq,km):: ztp1,zqp1,ztu,zqu,zlu,zlude,zmfu,zmfd,zqsat
-      real(kind=kind_phys),dimension(lq,km1):: pgeoh
 
 !-----------------------------------------------------------------------------------------------------------------
 !
+      call cu_ntiedtke_ws_ensure(lq,km)
+
       ztmst=dt
 !
 !  set scale-dependency factor when dx is < 15 km
 !
       dxref = 15000.
-      do j=1,lq
-      if (dx(j).lt.dxref) then
-          scale_fac(j) = (1.06133+log(dxref/dx(j)))**3
-          scale_fac2(j) = scale_fac(j)**0.5
-      else
-          scale_fac(j) = 1.+1.33e-5*dx(j)
-          scale_fac2(j) = 1.
-      end if
-      end do
+
+! Column blocks (gpu-port-mmm-ntiedtke): on the CPU one block of all columns, as before; on the
+! GPU one column per thread (jst = jen), cumastrn and its callees are acc routine seq and their
+! work arrays the persistent workspace (cu_ntiedtke_workspace).
+#ifdef _OPENACC
+      nblk = lq
+#else
+      nblk = 1
+#endif
+      !$acc parallel loop gang vector default(present) &
+      !$acc   private(jst,jen,j,k,tt,zew,zqs,zcor,fliq,fice)
+      do ib = 1, nblk
+#ifdef _OPENACC
+      jst = ib
+      jen = ib
+#else
+      jst = 1
+      jen = lq
+#endif
+         do j=jst,jen
+         if (dx(j).lt.dxref) then
+             ws_run_scale_fac(j) = (1.06133+log(dxref/dx(j)))**3
+             ws_run_scale_fac2(j) = ws_run_scale_fac(j)**0.5
+         else
+             ws_run_scale_fac(j) = 1.+1.33e-5*dx(j)
+             ws_run_scale_fac2(j) = 1.
+         end if
+         end do
 !
 !  masv flux diagnostics.
 !
-      do j=1,lq
-        zrain(j)=0.0
-        locum(j)=.false.
-        prsfc(j)=0.0
-        pssfc(j)=0.0
-        pqhfl(j)=evap(j)
-        phhfl(j)=hfx(j)
-        pgeoh(j,km1)=g*pzz(j,km1)
-      end do
+         do j=jst,jen
+           ws_run_zrain(j)=0.0
+           ws_run_locum(j)=.false.
+           ws_run_prsfc(j)=0.0
+           ws_run_pssfc(j)=0.0
+           ws_run_pqhfl(j)=evap(j)
+           ws_run_phhfl(j)=hfx(j)
+           ws_run_pgeoh(j,km1)=g*pzz(j,km1)
+         end do
 !
 !     convert model variables for mflux scheme
 !
-      do k=1,km
-        do j=1,lq
-          pcte(j,k)=0.0
-          pvom(j,k)=0.0
-          pvol(j,k)=0.0
-          ztp1(j,k)=pt(j,k)
-          zqp1(j,k)=pqv(j,k)/(1.0+pqv(j,k))
-          pum1(j,k)=pu(j,k)
-          pvm1(j,k)=pv(j,k)
-          pverv(j,k)=pomg(j,k)
-          pgeo(j,k)=g*poz(j,k)
-          pgeoh(j,k)=g*pzz(j,k)
-          tt=ztp1(j,k)
-          zew  = foeewm(tt)
-          zqs  = zew/pap(j,k)
-          zqs  = min(0.5_kind_phys,zqs)
-          zcor = 1./(1.-vtmpc1*zqs)
-          zqsat(j,k)=zqs*zcor
-          pqte(j,k)=pqvf(j,k)
-          zqq(j,k) =pqte(j,k)
-          ptte(j,k)=ptf(j,k)
-          ztt(j,k) =ptte(j,k)
-        end do
-      end do
+         do k=1,km
+           do j=jst,jen
+             ws_run_pcte(j,k)=0.0
+             ws_run_pvom(j,k)=0.0
+             ws_run_pvol(j,k)=0.0
+             ws_run_ztp1(j,k)=pt(j,k)
+             ws_run_zqp1(j,k)=pqv(j,k)/(1.0+pqv(j,k))
+             ws_run_pum1(j,k)=pu(j,k)
+             ws_run_pvm1(j,k)=pv(j,k)
+             ws_run_pverv(j,k)=pomg(j,k)
+             ws_run_pgeo(j,k)=g*poz(j,k)
+             ws_run_pgeoh(j,k)=g*pzz(j,k)
+             tt=ws_run_ztp1(j,k)
+             zew  = foeewm(tt)
+             zqs  = zew/pap(j,k)
+             zqs  = min(0.5_kind_phys,zqs)
+             zcor = 1./(1.-vtmpc1*zqs)
+             ws_run_zqsat(j,k)=zqs*zcor
+             ws_run_pqte(j,k)=pqvf(j,k)
+             ws_run_zqq(j,k) =ws_run_pqte(j,k)
+             ws_run_ptte(j,k)=ptf(j,k)
+             ws_run_ztt(j,k) =ws_run_ptte(j,k)
+           end do
+         end do
 !
 !-----------------------------------------------------------------------
 !*    2.     call 'cumastrn'(master-routine for cumulus parameterization)
 !
-      call cumastrn        &
-     &    (lq,       km,       km1,      km-1,    ztp1,  &
-     &     zqp1,     pum1,     pvm1,     pverv,   zqsat, &
-     &     pqhfl,    ztmst,    pap,      paph,    pgeo,  &
-     &     ptte,     pqte,     pvom,     pvol,    prsfc, &
-     &     pssfc,    locum,                              &
-     &     ktype,    icbot,    ictop,    ztu,     zqu,   &
-     &     zlu,      zlude,    zmfu,     zmfd,    zrain, &
-     &     pcte,     phhfl,    lndj,     pgeoh,   dx,    &
-     &     scale_fac, scale_fac2)
+         call cumastrn        &
+     &    (lq, jst, jen,       km,       km1,      km-1,    ws_run_ztp1,  &
+     &     ws_run_zqp1,     ws_run_pum1,     ws_run_pvm1,     ws_run_pverv,   ws_run_zqsat, &
+     &     ws_run_pqhfl,    ztmst,    pap,      paph,    ws_run_pgeo,  &
+     &     ws_run_ptte,     ws_run_pqte,     ws_run_pvom,     ws_run_pvol,    ws_run_prsfc, &
+     &     ws_run_pssfc,    ws_run_locum,                              &
+     &     ws_run_ktype,    ws_run_icbot,    ws_run_ictop,    ws_run_ztu,     ws_run_zqu,   &
+     &     ws_run_zlu,      ws_run_zlude,    ws_run_zmfu,     ws_run_zmfd,    ws_run_zrain, &
+     &     ws_run_pcte,     ws_run_phhfl,    lndj,     ws_run_pgeoh,   dx,    &
+     &     ws_run_scale_fac, ws_run_scale_fac2)
 !
 !     to include the cloud water and cloud ice detrained from convection
 !
-      do k=1,km
-      do j=1,lq
-      if(pcte(j,k).gt.0.) then
-        fliq=foealfa(ztp1(j,k))
-        fice=1.0-fliq
-        pqc(j,k)=pqc(j,k)+fliq*pcte(j,k)*ztmst
-        pqi(j,k)=pqi(j,k)+fice*pcte(j,k)*ztmst
-      endif
-      end do
-      end do
+         do k=1,km
+         do j=jst,jen
+         if(ws_run_pcte(j,k).gt.0.) then
+           fliq=foealfa(ws_run_ztp1(j,k))
+           fice=1.0-fliq
+           pqc(j,k)=pqc(j,k)+fliq*ws_run_pcte(j,k)*ztmst
+           pqi(j,k)=pqi(j,k)+fice*ws_run_pcte(j,k)*ztmst
+         endif
+         end do
+         end do
 !
-      do k=1,km
-        do j=1,lq
-          pt(j,k)=  ztp1(j,k)+(ptte(j,k)-ztt(j,k))*ztmst
-          zqp1(j,k)=zqp1(j,k)+(pqte(j,k)-zqq(j,k))*ztmst
-          pqv(j,k)=zqp1(j,k)/(1.0-zqp1(j,k))
-        end do
+         do k=1,km
+           do j=jst,jen
+             pt(j,k)=  ws_run_ztp1(j,k)+(ws_run_ptte(j,k)-ws_run_ztt(j,k))*ztmst
+             ws_run_zqp1(j,k)=ws_run_zqp1(j,k)+(ws_run_pqte(j,k)-ws_run_zqq(j,k))*ztmst
+             pqv(j,k)=ws_run_zqp1(j,k)/(1.0-ws_run_zqp1(j,k))
+           end do
+         end do
+
+         do j=jst,jen
+           zprecc(j)=max(0.0_kind_phys,(ws_run_prsfc(j)+ws_run_pssfc(j))*ztmst)
+         end do
+
+         if (lmfdudv) then
+           do k=1,km
+             do j=jst,jen
+               pu(j,k)=pu(j,k)+ws_run_pvom(j,k)*ztmst
+               pv(j,k)=pv(j,k)+ws_run_pvol(j,k)*ztmst
+             end do
+           end do
+         endif
+!
       end do
 
-      do j=1,lq
-        zprecc(j)=max(0.0_kind_phys,(prsfc(j)+pssfc(j))*ztmst)
-      end do
-
-      if (lmfdudv) then
-        do k=1,km
-          do j=1,lq
-            pu(j,k)=pu(j,k)+pvom(j,k)*ztmst
-            pv(j,k)=pv(j,k)+pvol(j,k)*ztmst
-          end do
-        end do
-      endif
-!
       errmsg = 'cu_ntiedtke_run OK'
       errflg = 0
 !
@@ -340,7 +809,7 @@
 !           subroutine cumastrn
 !***********************************************************
       subroutine cumastrn  &
-     &    (klon,     klev,     klevp1,   klevm1,   pten,  &
+     &    (klon, jst, jen,     klev,     klevp1,   klevm1,   pten,  &
      &     pqen,     puen,     pven,     pverv,    pqsen, &
      &     pqhfl,    ztmst,    pap,      paph,     pgeo,  &
      &     ptte,     pqte,     pvom,     pvol,     prsfc, &
@@ -349,6 +818,7 @@
      &     plu,      plude,    pmfu,     pmfd,     prain, &
      &     pcte,     phhfl,    lndj,     zgeoh,    dx,    &
      &     scale_fac,  scale_fac2)
+      !$acc routine seq
       implicit none
 !
 !***cumastrn*  master routine for cumulus massflux-scheme
@@ -410,7 +880,9 @@
 !-----------------------------------------------------------------
 
 !--- input arguments:
+      real(kind=kind_phys):: zz_st   ! one store per element (nvfortran device dropped-store bug)
       integer,intent(in):: klev,klon,klevp1,klevm1
+      integer,intent(in):: jst,jen   ! column range (gpu-port-mmm-ntiedtke)
       integer,intent(in),dimension(klon):: lndj
 
       real(kind=kind_phys),intent(in):: ztmst
@@ -432,12 +904,9 @@
 
 !--- local variables and arrays:
       logical:: llo1
-      logical,dimension(klon):: loddraf,llo2
 
       integer:: jl,jk,ik
       integer:: ikb,ikt,icum,itopm2
-      integer,dimension(klon):: kdpl,idtop,ictop0,ilwmin
-      integer,dimension(klon,klev):: ilab
 
       real(kind=kind_phys):: zcons,zcons2,zqumqe,zdqmin,zdh,zmfmax
       real(kind=kind_phys):: zalfaw,zalv,zqalv,zc5ldcp,zc4les,zhsat,zgam,zzz,zhhat
@@ -445,22 +914,6 @@
       real(kind=kind_phys):: zduten,zdvten,ztdis,pgf_u,pgf_v
       real(kind=kind_phys):: zlon
       real(kind=kind_phys):: ztau,zerate,zderate,zmfa
-      real(kind=kind_phys),dimension(klon):: zmfs
-      real(kind=kind_phys),dimension(klon):: zsfl,zcape,zcape1,zcape2,ztauc,ztaubl,zheat
-      real(kind=kind_phys),dimension(klon):: wup,zdqcv
-      real(kind=kind_phys),dimension(klon):: wbase,zmfuub
-      real(kind=kind_phys),dimension(klon):: upbl
-      real(kind=kind_phys),dimension(klon):: zhcbase,zmfub,zmfub1,zdhpbl
-      real(kind=kind_phys),dimension(klon):: zmfuvb,zsum12,zsum22
-      real(kind=kind_phys),dimension(klon):: zrfl
-      real(kind=kind_phys),dimension(klev):: pmean
-      real(kind=kind_phys),dimension(klon,klev):: pmfude_rate,pmfdde_rate
-      real(kind=kind_phys),dimension(klon,klev):: zdpmel
-      real(kind=kind_phys),dimension(klon,klev):: zmfuus,zmfdus,zuv2,ztenu,ztenv
-      real(kind=kind_phys),dimension(klon,klev):: ztenh,zqenh,zqsenh,ztd,zqd
-      real(kind=kind_phys),dimension(klon,klev):: zmfus,zmfds,zmfuq,zmfdq,zdmfup,zdmfdp,zmful
-      real(kind=kind_phys),dimension(klon,klev):: zuu,zvu,zud,zvd,zlglac
-      real(kind=kind_phys),dimension(klon,klevp1):: pmflxr,pmflxs
 
 !-------------------------------------------
 !     1.    specify constants and parameters
@@ -472,14 +925,14 @@
 !*    2.    initialize values at vertical grid points in 'cuini'
 !--------------------------------------------------------------
       call cuinin &
-     &    (klon,     klev,     klevp1,   klevm1,   pten,  &
+     &    (klon, jst, jen,     klev,     klevp1,   klevm1,   pten,  &
      &     pqen,     pqsen,    puen,     pven,     pverv, &
-     &     pgeo,     paph,     zgeoh,    ztenh,    zqenh, &
-     &     zqsenh,   ilwmin,   ptu,      pqu,      ztd,   &
-     &     zqd,      zuu,      zvu,      zud,      zvd,   &
-     &     pmfu,     pmfd,     zmfus,    zmfds,    zmfuq, &
-     &     zmfdq,    zdmfup,   zdmfdp,   zdpmel,   plu,   &
-     &     plude,    ilab)
+     &     pgeo,     paph,     zgeoh,    ws_mst_ztenh,    ws_mst_zqenh, &
+     &     ws_mst_zqsenh,   ws_mst_ilwmin,   ptu,      pqu,      ws_mst_ztd,   &
+     &     ws_mst_zqd,      ws_mst_zuu,      ws_mst_zvu,      ws_mst_zud,      ws_mst_zvd,   &
+     &     pmfu,     pmfd,     ws_mst_zmfus,    ws_mst_zmfds,    ws_mst_zmfuq, &
+     &     ws_mst_zmfdq,    ws_mst_zdmfup,   ws_mst_zdmfdp,   ws_mst_zdpmel,   plu,   &
+     &     plude,    ws_mst_ilab)
 
 !----------------------------------
 !*    3.0   cloud base calculations
@@ -488,55 +941,56 @@
 !              and the cumulus type 1 or 2
 !          -------------------------------------------
        call cutypen &
-     &     ( klon,     klev,     klevp1,   klevm1,     pqen, &
-     &      ztenh,    zqenh,     zqsenh,    zgeoh,     paph, &
+     &     ( klon, jst, jen,     klev,     klevp1,   klevm1,     pqen, &
+     &      ws_mst_ztenh,    ws_mst_zqenh,     ws_mst_zqsenh,    zgeoh,     paph, &
      &      phhfl,    pqhfl,       pgeo,    pqsen,      pap, &
-     &       pten,     lndj,        ptu,      pqu,     ilab, &
-     &      ldcum,    kcbot,     ictop0,    ktype,    wbase, &
-     &        plu,    kdpl)
+     &       pten,     lndj,        ptu,      pqu,     ws_mst_ilab, &
+     &      ldcum,    kcbot,     ws_mst_ictop0,    ktype,    ws_mst_wbase, &
+     &        plu,    ws_mst_kdpl)
 
 !*         (b) assign the first guess mass flux at cloud base
 !              ------------------------------------------
-       do jl=1,klon
-         zdhpbl(jl)=0.0
-         upbl(jl) = 0.0
-         idtop(jl)=0
+       do jl=jst,jen
+         ws_mst_zdhpbl(jl)=0.0
+         ws_mst_upbl(jl) = 0.0
+         ws_mst_idtop(jl)=0
        end do
 
        do jk=2,klev
-       do jl=1,klon
+       do jl=jst,jen
          if(jk.ge.kcbot(jl) .and. ldcum(jl)) then
-            zdhpbl(jl)=zdhpbl(jl)+(alv*pqte(jl,jk)+cpd*ptte(jl,jk))&
+            ws_mst_zdhpbl(jl)=ws_mst_zdhpbl(jl)+(alv*pqte(jl,jk)+cpd*ptte(jl,jk))&
      &                 *(paph(jl,jk+1)-paph(jl,jk))
             if(lndj(jl) .eq. 0) then
               wspeed = sqrt(puen(jl,jk)**2 + pven(jl,jk)**2)
-              upbl(jl) = upbl(jl) + wspeed*(paph(jl,jk+1)-paph(jl,jk))
+              ws_mst_upbl(jl) = ws_mst_upbl(jl) + wspeed*(paph(jl,jk+1)-paph(jl,jk))
             end if
          end if
        end do
        end do
 
-      do jl=1,klon
+      do jl=jst,jen
         if(ldcum(jl)) then
            ikb=kcbot(jl)
            zmfmax = (paph(jl,ikb)-paph(jl,ikb-1))*zcons2
            if(ktype(jl) == 1) then
-             zmfub(jl)= 0.1*zmfmax
+             ws_mst_zmfub(jl)= 0.1*zmfmax
            else if ( ktype(jl) == 2 ) then
-             zqumqe = pqu(jl,ikb) + plu(jl,ikb) - zqenh(jl,ikb)
-             zdqmin = max(0.01*zqenh(jl,ikb),1.e-10)
-             zdh = cpd*(ptu(jl,ikb)-ztenh(jl,ikb)) + alv*zqumqe
+             zqumqe = pqu(jl,ikb) + plu(jl,ikb) - ws_mst_zqenh(jl,ikb)
+             zdqmin = max(0.01*ws_mst_zqenh(jl,ikb),1.e-10)
+             zdh = cpd*(ptu(jl,ikb)-ws_mst_ztenh(jl,ikb)) + alv*zqumqe
              zdh = g*max(zdh,1.e5*zdqmin)
-             if ( zdhpbl(jl) > 0. ) then
-               zmfub(jl) = zdhpbl(jl)/zdh
-               zmfub(jl) = min(zmfub(jl),zmfmax)
+             if ( ws_mst_zdhpbl(jl) > 0. ) then
+               zz_st = ws_mst_zdhpbl(jl)/zdh
+               zz_st = min(zz_st,zmfmax)
+               ws_mst_zmfub(jl) = zz_st
              else
-               zmfub(jl) = 0.1*zmfmax
+               ws_mst_zmfub(jl) = 0.1*zmfmax
                ldcum(jl) = .false.
              end if
             end if
         else
-           zmfub(jl) = 0.
+           ws_mst_zmfub(jl) = 0.
         end if
       end do
 !------------------------------------------------------
@@ -545,45 +999,45 @@
 !*    (a) do ascent in 'cuasc'in absence of downdrafts
 !----------------------------------------------------------
       call cuascn &
-     &    (klon,     klev,     klevp1,   klevm1,   ztenh,   &
-     &     zqenh,    puen,     pven,     pten,     pqen,    &
+     &    (klon, jst, jen,     klev,     klevp1,   klevm1,   ws_mst_ztenh,   &
+     &     ws_mst_zqenh,    puen,     pven,     pten,     pqen,    &
      &     pqsen,    pgeo,     zgeoh,    pap,      paph,    &
-     &     pqte,     pverv,    ilwmin,   ldcum,    zhcbase, &
-     &     ktype,    ilab,     ptu,      pqu,      plu,     &
-     &     zuu,      zvu,      pmfu,     zmfub,             &
-     &     zmfus,    zmfuq,    zmful,    plude,    zdmfup,  &
-     &     kcbot,    kctop,    ictop0,   icum,     ztmst,   &
-     &     zqsenh,   zlglac,   lndj,     wup,      wbase,   &
-     &     kdpl,     pmfude_rate)
+     &     pqte,     pverv,    ws_mst_ilwmin,   ldcum,    ws_mst_zhcbase, &
+     &     ktype,    ws_mst_ilab,     ptu,      pqu,      plu,     &
+     &     ws_mst_zuu,      ws_mst_zvu,      pmfu,     ws_mst_zmfub,             &
+     &     ws_mst_zmfus,    ws_mst_zmfuq,    ws_mst_zmful,    plude,    ws_mst_zdmfup,  &
+     &     kcbot,    kctop,    ws_mst_ictop0,   icum,     ztmst,   &
+     &     ws_mst_zqsenh,   ws_mst_zlglac,   lndj,     ws_mst_wup,      ws_mst_wbase,   &
+     &     ws_mst_kdpl,     ws_mst_pmfude_rate)
 
 !*     (b) check cloud depth and change entrainment rate accordingly
 !          calculate precipitation rate (for downdraft calculation)
 !------------------------------------------------------------------
-      do jl=1,klon
+      do jl=jst,jen
         if ( ldcum(jl) ) then
           ikb = kcbot(jl)
           itopm2 = kctop(jl)
           zpbmpt = paph(jl,ikb) - paph(jl,itopm2)
           if ( ktype(jl) == 1 .and. zpbmpt <  zdnoprc ) ktype(jl) = 2
           if ( ktype(jl) == 2 .and. zpbmpt >= zdnoprc ) ktype(jl) = 1
-          ictop0(jl) = kctop(jl)
+          ws_mst_ictop0(jl) = kctop(jl)
         end if
-        zrfl(jl)=zdmfup(jl,1)
+        ws_mst_zrfl(jl)=ws_mst_zdmfup(jl,1)
       end do
 
       do jk=2,klev
-        do jl=1,klon
-          zrfl(jl)=zrfl(jl)+zdmfup(jl,jk)
+        do jl=jst,jen
+          ws_mst_zrfl(jl)=ws_mst_zrfl(jl)+ws_mst_zdmfup(jl,jk)
         end do
       end do
 
       do jk = 1,klev
-      do jl = 1,klon
+      do jl = jst,jen
         pmfd(jl,jk) = 0.
-        zmfds(jl,jk) = 0.
-        zmfdq(jl,jk) = 0.
-        zdmfdp(jl,jk) = 0.
-        zdpmel(jl,jk) = 0.
+        ws_mst_zmfds(jl,jk) = 0.
+        ws_mst_zmfdq(jl,jk) = 0.
+        ws_mst_zdmfdp(jl,jk) = 0.
+        ws_mst_zdpmel(jl,jk) = 0.
       end do
       end do
 
@@ -594,23 +1048,23 @@
 !*      (a) determine lfs in 'cudlfsn'
 !--------------------------------------
         call cudlfsn &
-     &    (klon,     klev,&
+     &    (klon, jst, jen,     klev,&
      &     kcbot,    kctop,    lndj,   ldcum,  &
-     &     ztenh,    zqenh,    puen,   pven,   &
+     &     ws_mst_ztenh,    ws_mst_zqenh,    puen,   pven,   &
      &     pten,     pqsen,    pgeo,           &
      &     zgeoh,    paph,     ptu,    pqu,   plu, &
-     &     zuu,      zvu,      zmfub,  zrfl,   &
-     &     ztd,      zqd,      zud,    zvd,    &
-     &     pmfd,     zmfds,    zmfdq,  zdmfdp, &
-     &     idtop,    loddraf)
+     &     ws_mst_zuu,      ws_mst_zvu,      ws_mst_zmfub,  ws_mst_zrfl,   &
+     &     ws_mst_ztd,      ws_mst_zqd,      ws_mst_zud,    ws_mst_zvd,    &
+     &     pmfd,     ws_mst_zmfds,    ws_mst_zmfdq,  ws_mst_zdmfdp, &
+     &     ws_mst_idtop,    ws_mst_loddraf)
 !*     (b)  determine downdraft t,q and fluxes in 'cuddrafn'
 !------------------------------------------------------------
         call cuddrafn &
-     &    (klon,     klev,     loddraf,                  &
-     &     ztenh,    zqenh,    puen,     pven,           &
-     &     pgeo,     zgeoh,    paph,     zrfl,           &
-     &     ztd,      zqd,      zud,      zvd,      pmfu, &
-     &     pmfd,     zmfds,    zmfdq,    zdmfdp,   pmfdde_rate)
+     &    (klon, jst, jen,     klev,     ws_mst_loddraf,                  &
+     &     ws_mst_ztenh,    ws_mst_zqenh,    puen,     pven,           &
+     &     pgeo,     zgeoh,    paph,     ws_mst_zrfl,           &
+     &     ws_mst_ztd,      ws_mst_zqd,      ws_mst_zud,      ws_mst_zvd,      pmfu, &
+     &     pmfd,     ws_mst_zmfds,    ws_mst_zmfdq,    ws_mst_zdmfdp,   ws_mst_pmfdde_rate)
 !-----------------------------------------------------------
       end if
 !
@@ -620,106 +1074,112 @@
 !-- 6.1 recalculate cloud base massflux from a cape closure
 !       for deep convection (ktype=1)
 !
-      do jl=1,klon
+      do jl=jst,jen
       if(ldcum(jl) .and. ktype(jl) .eq. 1) then
         ikb = kcbot(jl)
         ikt = kctop(jl)
-        zheat(jl)=0.0
-        zcape(jl)=0.0
-        zcape1(jl)=0.0
-        zcape2(jl)=0.0
-        zmfub1(jl)=zmfub(jl)
+        ws_mst_zheat(jl)=0.0
+        ws_mst_zcape(jl)=0.0
+        ws_mst_zcape1(jl)=0.0
+        ws_mst_zcape2(jl)=0.0
+        ws_mst_zmfub1(jl)=ws_mst_zmfub(jl)
 
-        ztauc(jl)  = (zgeoh(jl,ikt)-zgeoh(jl,ikb)) / &
-                   ((2.+ min(15.0_kind_phys,wup(jl)))*g)
+        ws_mst_ztauc(jl)  = (zgeoh(jl,ikt)-zgeoh(jl,ikb)) / &
+                   ((2.+ min(15.0_kind_phys,ws_mst_wup(jl)))*g)
         if(lndj(jl) .eq. 0) then
-          upbl(jl) = 2.+ upbl(jl)/(paph(jl,klev+1)-paph(jl,ikb))
-          ztaubl(jl) = (zgeoh(jl,ikb)-zgeoh(jl,klev+1))/(g*upbl(jl))
-          ztaubl(jl) = min(300._kind_phys, ztaubl(jl))
+          ws_mst_upbl(jl) = 2.+ ws_mst_upbl(jl)/(paph(jl,klev+1)-paph(jl,ikb))
+          zz_st = (zgeoh(jl,ikb)-zgeoh(jl,klev+1))/(g*ws_mst_upbl(jl))
+          zz_st = min(300._kind_phys, zz_st)
+          ws_mst_ztaubl(jl) = zz_st
         else
-          ztaubl(jl) = ztauc(jl)
+          ws_mst_ztaubl(jl) = ws_mst_ztauc(jl)
         end if
       end if
       end do
 !
       do jk = 1 , klev
-      do jl = 1 , klon
+      do jl = jst , jen
         llo1 = ldcum(jl) .and. ktype(jl) .eq. 1
         if ( llo1 .and. jk <= kcbot(jl) .and. jk > kctop(jl) ) then
           ikb = kcbot(jl)
           zdz = pgeo(jl,jk-1)-pgeo(jl,jk)
           zdp = pap(jl,jk)-pap(jl,jk-1)
-          zheat(jl) = zheat(jl) + ((pten(jl,jk-1)-pten(jl,jk)+zdz*rcpd) / &
-                      ztenh(jl,jk)+vtmpc1*(pqen(jl,jk-1)-pqen(jl,jk))) * &
+          ws_mst_zheat(jl) = ws_mst_zheat(jl) + ((pten(jl,jk-1)-pten(jl,jk)+zdz*rcpd) / &
+                      ws_mst_ztenh(jl,jk)+vtmpc1*(pqen(jl,jk-1)-pqen(jl,jk))) * &
                       (g*(pmfu(jl,jk)+pmfd(jl,jk)))
-          zcape1(jl) = zcape1(jl) + ((ptu(jl,jk)-ztenh(jl,jk))/ztenh(jl,jk) + &
-                      vtmpc1*(pqu(jl,jk)-zqenh(jl,jk))-plu(jl,jk))*zdp
+          ws_mst_zcape1(jl) = ws_mst_zcape1(jl) + ((ptu(jl,jk)-ws_mst_ztenh(jl,jk))/ws_mst_ztenh(jl,jk) + &
+                      vtmpc1*(pqu(jl,jk)-ws_mst_zqenh(jl,jk))-plu(jl,jk))*zdp
         end if
 
         if ( llo1 .and. jk >= kcbot(jl) ) then
-        if((paph(jl,klev+1)-paph(jl,kdpl(jl)))<50.e2) then
+        if((paph(jl,klev+1)-paph(jl,ws_mst_kdpl(jl)))<50.e2) then
           zdp = paph(jl,jk+1)-paph(jl,jk)
-          zcape2(jl) = zcape2(jl) + ztaubl(jl)* &
+          ws_mst_zcape2(jl) = ws_mst_zcape2(jl) + ws_mst_ztaubl(jl)* &
                      ((1.+vtmpc1*pqen(jl,jk))*ptte(jl,jk)+vtmpc1*pten(jl,jk)*pqte(jl,jk))*zdp
         end if
         end if
       end do
       end do
 
-      do jl=1,klon
+      do jl=jst,jen
        if(ldcum(jl).and.ktype(jl).eq.1) then
            ikb = kcbot(jl)
            ikt = kctop(jl)
-           ztauc(jl) = max(ztmst,ztauc(jl))
-           ztauc(jl) = max(360._kind_phys,ztauc(jl))
-           ztauc(jl) = min(10800._kind_phys,ztauc(jl))
-           ztau = ztauc(jl) * scale_fac(jl)
+           zz_st = ws_mst_ztauc(jl)
+           zz_st = max(ztmst,zz_st)
+           zz_st = max(360._kind_phys,zz_st)
+           zz_st = min(10800._kind_phys,zz_st)
+           ws_mst_ztauc(jl) = zz_st
+           ztau = ws_mst_ztauc(jl) * scale_fac(jl)
            if(nonequil) then
-             zcape2(jl)= max(0._kind_phys,zcape2(jl))
-             zcape(jl) = max(0._kind_phys,min(zcape1(jl)-zcape2(jl),5000.))
+             ws_mst_zcape2(jl)= max(0._kind_phys,ws_mst_zcape2(jl))
+             ws_mst_zcape(jl) = max(0._kind_phys,min(ws_mst_zcape1(jl)-ws_mst_zcape2(jl),5000.))
            else
-             zcape(jl) = max(0._kind_phys,min(zcape1(jl),5000.))
+             ws_mst_zcape(jl) = max(0._kind_phys,min(ws_mst_zcape1(jl),5000.))
            end if
-           zheat(jl) = max(1.e-4_kind_phys,zheat(jl))
-           zmfub1(jl) = (zcape(jl)*zmfub(jl))/(zheat(jl)*ztau)
-           zmfub1(jl) = max(zmfub1(jl),0.001)
+           ws_mst_zheat(jl) = max(1.e-4_kind_phys,ws_mst_zheat(jl))
+           zz_st = (ws_mst_zcape(jl)*ws_mst_zmfub(jl))/(ws_mst_zheat(jl)*ztau)
+           zz_st = max(zz_st,0.001)
            zmfmax=(paph(jl,ikb)-paph(jl,ikb-1))*zcons2
-           zmfub1(jl)=min(zmfub1(jl),zmfmax)
+           zz_st=min(zz_st,zmfmax)
+           ws_mst_zmfub1(jl) = zz_st
        end if
       end do
 !
 !*  6.2   recalculate convective fluxes due to effect of
 !         downdrafts on boundary layer moist static energy budget (ktype=2)
 !--------------------------------------------------------
-       do jl=1,klon
+       do jl=jst,jen
          if(ldcum(jl) .and. ktype(jl) .eq. 2) then
            ikb=kcbot(jl)
-           if(pmfd(jl,ikb).lt.0.0 .and. loddraf(jl)) then
-              zeps=-pmfd(jl,ikb)/max(zmfub(jl),cmfcmin)
+           if(pmfd(jl,ikb).lt.0.0 .and. ws_mst_loddraf(jl)) then
+              zeps=-pmfd(jl,ikb)/max(ws_mst_zmfub(jl),cmfcmin)
            else
               zeps=0.
            endif
            zqumqe=pqu(jl,ikb)+plu(jl,ikb)-  &
-     &            zeps*zqd(jl,ikb)-(1.-zeps)*zqenh(jl,ikb)
-           zdqmin=max(0.01*zqenh(jl,ikb),cmfcmin)
+     &            zeps*ws_mst_zqd(jl,ikb)-(1.-zeps)*ws_mst_zqenh(jl,ikb)
+           zdqmin=max(0.01*ws_mst_zqenh(jl,ikb),cmfcmin)
            zmfmax=(paph(jl,ikb)-paph(jl,ikb-1))*zcons2
 !  using moist static engergy closure instead of moisture closure
-           zdh=cpd*(ptu(jl,ikb)-zeps*ztd(jl,ikb)- &
-     &       (1.-zeps)*ztenh(jl,ikb))+alv*zqumqe
+           zdh=cpd*(ptu(jl,ikb)-zeps*ws_mst_ztd(jl,ikb)- &
+     &       (1.-zeps)*ws_mst_ztenh(jl,ikb))+alv*zqumqe
            zdh=g*max(zdh,1.e5*zdqmin)
-           if(zdhpbl(jl).gt.0.)then
-             zmfub1(jl)=zdhpbl(jl)/zdh
+           if(ws_mst_zdhpbl(jl).gt.0.)then
+             ws_mst_zmfub1(jl)=ws_mst_zdhpbl(jl)/zdh
            else
-             zmfub1(jl) = zmfub(jl)
+             ws_mst_zmfub1(jl) = ws_mst_zmfub(jl)
            end if
-           zmfub1(jl) = zmfub1(jl)/scale_fac2(jl)
-           zmfub1(jl) = min(zmfub1(jl),zmfmax)
+           zz_st = ws_mst_zmfub1(jl)
+           zz_st = zz_st/scale_fac2(jl)
+           zz_st = min(zz_st,zmfmax)
+           ws_mst_zmfub1(jl) = zz_st
          end if
 
 !*  6.3   mid-level convection - nothing special
 !---------------------------------------------------------
          if(ldcum(jl) .and. ktype(jl) .eq. 3 ) then
-            zmfub1(jl) = zmfub(jl)
+            ws_mst_zmfub1(jl) = ws_mst_zmfub(jl)
          end if
 
        end do
@@ -727,25 +1187,25 @@
 !*  6.4   scaling the downdraft mass flux
 !---------------------------------------------------------
        do jk=1,klev
-       do jl=1,klon
+       do jl=jst,jen
         if( ldcum(jl) ) then
-           zfac=zmfub1(jl)/max(zmfub(jl),cmfcmin)
+           zfac=ws_mst_zmfub1(jl)/max(ws_mst_zmfub(jl),cmfcmin)
            pmfd(jl,jk)=pmfd(jl,jk)*zfac
-           zmfds(jl,jk)=zmfds(jl,jk)*zfac
-           zmfdq(jl,jk)=zmfdq(jl,jk)*zfac
-           zdmfdp(jl,jk)=zdmfdp(jl,jk)*zfac
-           pmfdde_rate(jl,jk) = pmfdde_rate(jl,jk)*zfac
+           ws_mst_zmfds(jl,jk)=ws_mst_zmfds(jl,jk)*zfac
+           ws_mst_zmfdq(jl,jk)=ws_mst_zmfdq(jl,jk)*zfac
+           ws_mst_zdmfdp(jl,jk)=ws_mst_zdmfdp(jl,jk)*zfac
+           ws_mst_pmfdde_rate(jl,jk) = ws_mst_pmfdde_rate(jl,jk)*zfac
         end if
        end do
        end do
 
 !*  6.5   scaling the updraft mass flux
 ! --------------------------------------------------------
-    do jl = 1,klon
-      if ( ldcum(jl) ) zmfs(jl) = zmfub1(jl)/max(cmfcmin,zmfub(jl))
+    do jl = jst,jen
+      if ( ldcum(jl) ) ws_mst_zmfs(jl) = ws_mst_zmfub1(jl)/max(cmfcmin,ws_mst_zmfub(jl))
     end do
     do jk = 2 , klev
-      do jl = 1,klon
+      do jl = jst,jen
         if ( ldcum(jl) .and. jk >= kctop(jl)-1 ) then
           ikb = kcbot(jl)
           if ( jk>ikb ) then
@@ -753,29 +1213,29 @@
             pmfu(jl,jk) = pmfu(jl,ikb)*zdz
           end if
           zmfmax = (paph(jl,jk)-paph(jl,jk-1))*zcons2
-          if ( pmfu(jl,jk)*zmfs(jl) > zmfmax ) then
-            zmfs(jl) = min(zmfs(jl),zmfmax/pmfu(jl,jk))
+          if ( pmfu(jl,jk)*ws_mst_zmfs(jl) > zmfmax ) then
+            ws_mst_zmfs(jl) = min(ws_mst_zmfs(jl),zmfmax/pmfu(jl,jk))
           end if
         end if
       end do
     end do
     do jk = 2 , klev
-      do jl = 1,klon
+      do jl = jst,jen
         if ( ldcum(jl) .and. jk <= kcbot(jl) .and. jk >= kctop(jl)-1 ) then
-          pmfu(jl,jk) = pmfu(jl,jk)*zmfs(jl)
-          zmfus(jl,jk) = zmfus(jl,jk)*zmfs(jl)
-          zmfuq(jl,jk) = zmfuq(jl,jk)*zmfs(jl)
-          zmful(jl,jk) = zmful(jl,jk)*zmfs(jl)
-          zdmfup(jl,jk) = zdmfup(jl,jk)*zmfs(jl)
-          plude(jl,jk) = plude(jl,jk)*zmfs(jl)
-          pmfude_rate(jl,jk) = pmfude_rate(jl,jk)*zmfs(jl)
+          pmfu(jl,jk) = pmfu(jl,jk)*ws_mst_zmfs(jl)
+          ws_mst_zmfus(jl,jk) = ws_mst_zmfus(jl,jk)*ws_mst_zmfs(jl)
+          ws_mst_zmfuq(jl,jk) = ws_mst_zmfuq(jl,jk)*ws_mst_zmfs(jl)
+          ws_mst_zmful(jl,jk) = ws_mst_zmful(jl,jk)*ws_mst_zmfs(jl)
+          ws_mst_zdmfup(jl,jk) = ws_mst_zdmfup(jl,jk)*ws_mst_zmfs(jl)
+          plude(jl,jk) = plude(jl,jk)*ws_mst_zmfs(jl)
+          ws_mst_pmfude_rate(jl,jk) = ws_mst_pmfude_rate(jl,jk)*ws_mst_zmfs(jl)
         end if
       end do
     end do
 
 !*    6.6  if ktype = 2, kcbot=kctop is not allowed
 ! ---------------------------------------------------
-    do jl = 1,klon
+    do jl = jst,jen
       if ( ktype(jl) == 2 .and. &
            kcbot(jl) == kctop(jl) .and. kcbot(jl) >= klev-1 ) then
         ldcum(jl) = .false.
@@ -784,11 +1244,11 @@
     end do
 
     if ( .not. lmfscv .or. .not. lmfpen ) then
-      do jl = 1,klon
-        llo2(jl) = .false.
+      do jl = jst,jen
+        ws_mst_llo2(jl) = .false.
         if ( (.not. lmfscv .and. ktype(jl) == 2) .or. &
              (.not. lmfpen .and. ktype(jl) == 1) ) then
-          llo2(jl) = .true.
+          ws_mst_llo2(jl) = .true.
           ldcum(jl) = .false.
         end if
       end do
@@ -796,22 +1256,22 @@
 
 !*   6.7  set downdraft mass fluxes to zero above cloud top
 !----------------------------------------------------
-    do jl = 1,klon
-      if ( loddraf(jl) .and. idtop(jl) <= kctop(jl) ) then
-        idtop(jl) = kctop(jl) + 1
+    do jl = jst,jen
+      if ( ws_mst_loddraf(jl) .and. ws_mst_idtop(jl) <= kctop(jl) ) then
+        ws_mst_idtop(jl) = kctop(jl) + 1
       end if
     end do
     do jk = 2 , klev
-      do jl = 1,klon
-        if ( loddraf(jl) ) then
-          if ( jk < idtop(jl) ) then
+      do jl = jst,jen
+        if ( ws_mst_loddraf(jl) ) then
+          if ( jk < ws_mst_idtop(jl) ) then
             pmfd(jl,jk) = 0.
-            zmfds(jl,jk) = 0.
-            zmfdq(jl,jk) = 0.
-            pmfdde_rate(jl,jk) = 0.
-            zdmfdp(jl,jk) = 0.
-          else if ( jk == idtop(jl) ) then
-            pmfdde_rate(jl,jk) = 0.
+            ws_mst_zmfds(jl,jk) = 0.
+            ws_mst_zmfdq(jl,jk) = 0.
+            ws_mst_pmfdde_rate(jl,jk) = 0.
+            ws_mst_zdmfdp(jl,jk) = 0.
+          else if ( jk == ws_mst_idtop(jl) ) then
+            ws_mst_pmfdde_rate(jl,jk) = 0.
           end if
         end if
       end do
@@ -820,73 +1280,73 @@
 !*    7.0      determine final convective fluxes in 'cuflx'
 !----------------------------------------------------------
        call cuflxn                                      &
-     &  (  klon,     klev,     ztmst                    &
-     &  ,  pten,     pqen,     pqsen,    ztenh,   zqenh &
+     &  (  klon, jst, jen,     klev,     ztmst                    &
+     &  ,  pten,     pqen,     pqsen,    ws_mst_ztenh,   ws_mst_zqenh &
      &  ,  paph,     pap,      zgeoh,    lndj,    ldcum &
-     &  ,  kcbot,    kctop,    idtop,    itopm2         &
-     &  ,  ktype,    loddraf                            &
-     &  ,  pmfu,     pmfd,     zmfus,    zmfds          &
-     &  ,  zmfuq,    zmfdq,    zmful,    plude          &
-     &  ,  zdmfup,   zdmfdp,   zdpmel,   zlglac         &
-     &  ,  prain,    pmfdde_rate, pmflxr, pmflxs )
+     &  ,  kcbot,    kctop,    ws_mst_idtop,    itopm2         &
+     &  ,  ktype,    ws_mst_loddraf                            &
+     &  ,  pmfu,     pmfd,     ws_mst_zmfus,    ws_mst_zmfds          &
+     &  ,  ws_mst_zmfuq,    ws_mst_zmfdq,    ws_mst_zmful,    plude          &
+     &  ,  ws_mst_zdmfup,   ws_mst_zdmfdp,   ws_mst_zdpmel,   ws_mst_zlglac         &
+     &  ,  prain,    ws_mst_pmfdde_rate, ws_mst_pmflxr, ws_mst_pmflxs )
 
 ! some adjustments needed
-    do jl=1,klon
-      zmfs(jl) = 1.
-      zmfuub(jl)=0.
+    do jl=jst,jen
+      ws_mst_zmfs(jl) = 1.
+      ws_mst_zmfuub(jl)=0.
     end do
     do jk = 2 , klev
-      do jl = 1,klon
-        if ( loddraf(jl) .and. jk >= idtop(jl)-1 ) then
+      do jl = jst,jen
+        if ( ws_mst_loddraf(jl) .and. jk >= ws_mst_idtop(jl)-1 ) then
           zmfmax = pmfu(jl,jk)*0.98
           if ( pmfd(jl,jk)+zmfmax+1.e-15 < 0. ) then
-            zmfs(jl) = min(zmfs(jl),-zmfmax/pmfd(jl,jk))
+            ws_mst_zmfs(jl) = min(ws_mst_zmfs(jl),-zmfmax/pmfd(jl,jk))
           end if
         end if
       end do
     end do
 
     do jk = 2 , klev
-      do jl = 1 , klon
-        if ( zmfs(jl) < 1. .and. jk >= idtop(jl)-1 ) then
-          pmfd(jl,jk) = pmfd(jl,jk)*zmfs(jl)
-          zmfds(jl,jk) = zmfds(jl,jk)*zmfs(jl)
-          zmfdq(jl,jk) = zmfdq(jl,jk)*zmfs(jl)
-          pmfdde_rate(jl,jk) = pmfdde_rate(jl,jk)*zmfs(jl)
-          zmfuub(jl) = zmfuub(jl) - (1.-zmfs(jl))*zdmfdp(jl,jk)
-          pmflxr(jl,jk+1) = pmflxr(jl,jk+1) + zmfuub(jl)
-          zdmfdp(jl,jk) = zdmfdp(jl,jk)*zmfs(jl)
+      do jl = jst , jen
+        if ( ws_mst_zmfs(jl) < 1. .and. jk >= ws_mst_idtop(jl)-1 ) then
+          pmfd(jl,jk) = pmfd(jl,jk)*ws_mst_zmfs(jl)
+          ws_mst_zmfds(jl,jk) = ws_mst_zmfds(jl,jk)*ws_mst_zmfs(jl)
+          ws_mst_zmfdq(jl,jk) = ws_mst_zmfdq(jl,jk)*ws_mst_zmfs(jl)
+          ws_mst_pmfdde_rate(jl,jk) = ws_mst_pmfdde_rate(jl,jk)*ws_mst_zmfs(jl)
+          ws_mst_zmfuub(jl) = ws_mst_zmfuub(jl) - (1.-ws_mst_zmfs(jl))*ws_mst_zdmfdp(jl,jk)
+          ws_mst_pmflxr(jl,jk+1) = ws_mst_pmflxr(jl,jk+1) + ws_mst_zmfuub(jl)
+          ws_mst_zdmfdp(jl,jk) = ws_mst_zdmfdp(jl,jk)*ws_mst_zmfs(jl)
         end if
       end do
     end do
 
     do jk = 2 , klev - 1
-      do jl = 1, klon
-        if ( loddraf(jl) .and. jk >= idtop(jl)-1 ) then
-          zerate = -pmfd(jl,jk) + pmfd(jl,jk-1) + pmfdde_rate(jl,jk)
+      do jl = jst, jen
+        if ( ws_mst_loddraf(jl) .and. jk >= ws_mst_idtop(jl)-1 ) then
+          zerate = -pmfd(jl,jk) + pmfd(jl,jk-1) + ws_mst_pmfdde_rate(jl,jk)
           if ( zerate < 0. ) then
-            pmfdde_rate(jl,jk) = pmfdde_rate(jl,jk) - zerate
+            ws_mst_pmfdde_rate(jl,jk) = ws_mst_pmfdde_rate(jl,jk) - zerate
           end if
         end if
         if ( ldcum(jl) .and. jk >= kctop(jl)-1 ) then
-          zerate = pmfu(jl,jk) - pmfu(jl,jk+1) + pmfude_rate(jl,jk)
+          zerate = pmfu(jl,jk) - pmfu(jl,jk+1) + ws_mst_pmfude_rate(jl,jk)
           if ( zerate < 0. ) then
-            pmfude_rate(jl,jk) = pmfude_rate(jl,jk) - zerate
+            ws_mst_pmfude_rate(jl,jk) = ws_mst_pmfude_rate(jl,jk) - zerate
           end if
-          zdmfup(jl,jk) = pmflxr(jl,jk+1) + pmflxs(jl,jk+1) - &
-                          pmflxr(jl,jk) - pmflxs(jl,jk)
-          zdmfdp(jl,jk) = 0.
+          ws_mst_zdmfup(jl,jk) = ws_mst_pmflxr(jl,jk+1) + ws_mst_pmflxs(jl,jk+1) - &
+                          ws_mst_pmflxr(jl,jk) - ws_mst_pmflxs(jl,jk)
+          ws_mst_zdmfdp(jl,jk) = 0.
         end if
       end do
     end do
 
 ! avoid negative humidities at ddraught top
-    do jl = 1,klon
-      if ( loddraf(jl) ) then
-        jk = idtop(jl)
+    do jl = jst,jen
+      if ( ws_mst_loddraf(jl) ) then
+        jk = ws_mst_idtop(jl)
         ik = min(jk+1,klev)
-        if ( zmfdq(jl,jk) < 0.3*zmfdq(jl,ik) ) then
-            zmfdq(jl,jk) = 0.3*zmfdq(jl,ik)
+        if ( ws_mst_zmfdq(jl,jk) < 0.3*ws_mst_zmfdq(jl,ik) ) then
+            ws_mst_zmfdq(jl,jk) = 0.3*ws_mst_zmfdq(jl,ik)
         end if
       end if
     end do
@@ -894,50 +1354,50 @@
 ! avoid negative humidities near cloud top because gradient of precip flux
 ! and detrainment / liquid water flux are too large
     do jk = 2 , klev
-      do jl = 1, klon
+      do jl = jst, jen
         if ( ldcum(jl) .and. jk >= kctop(jl)-1 .and. jk < kcbot(jl) ) then
           zdz = ztmst*g/(paph(jl,jk+1)-paph(jl,jk))
-          zmfa = zmfuq(jl,jk+1) + zmfdq(jl,jk+1) - &
-                 zmfuq(jl,jk) - zmfdq(jl,jk) + &
-                 zmful(jl,jk+1) - zmful(jl,jk) + zdmfup(jl,jk)
+          zmfa = ws_mst_zmfuq(jl,jk+1) + ws_mst_zmfdq(jl,jk+1) - &
+                 ws_mst_zmfuq(jl,jk) - ws_mst_zmfdq(jl,jk) + &
+                 ws_mst_zmful(jl,jk+1) - ws_mst_zmful(jl,jk) + ws_mst_zdmfup(jl,jk)
           zmfa = (zmfa-plude(jl,jk))*zdz
           if ( pqen(jl,jk)+zmfa < 0. ) then
             plude(jl,jk) = plude(jl,jk) + 2.*(pqen(jl,jk)+zmfa)/zdz
           end if
           if ( plude(jl,jk) < 0. ) plude(jl,jk) = 0.
         end if
-        if ( .not. ldcum(jl) ) pmfude_rate(jl,jk) = 0.
-        if ( abs(pmfd(jl,jk-1)) < 1.0e-20 ) pmfdde_rate(jl,jk) = 0.
+        if ( .not. ldcum(jl) ) ws_mst_pmfude_rate(jl,jk) = 0.
+        if ( abs(pmfd(jl,jk-1)) < 1.0e-20 ) ws_mst_pmfdde_rate(jl,jk) = 0.
       end do
     end do
 
-    do jl=1,klon
-      prsfc(jl) = pmflxr(jl,klev+1)
-      pssfc(jl) = pmflxs(jl,klev+1)
+    do jl=jst,jen
+      prsfc(jl) = ws_mst_pmflxr(jl,klev+1)
+      pssfc(jl) = ws_mst_pmflxs(jl,klev+1)
     end do
 
 !----------------------------------------------------------------
 !*    8.0      update tendencies for t and q in subroutine cudtdq
 !----------------------------------------------------------------
-      call cudtdqn(klon,klev,itopm2,kctop,idtop,ldcum,loddraf,         &
-                 ztmst,paph,zgeoh,pgeo,pten,ztenh,pqen,zqenh,pqsen,    &
-                 zlglac,plude,pmfu,pmfd,zmfus,zmfds,zmfuq,zmfdq,zmful, &
-                 zdmfup,zdmfdp,zdpmel,ptte,pqte,pcte)
+      call cudtdqn(klon, jst, jen,klev,itopm2,kctop,ws_mst_idtop,ldcum,ws_mst_loddraf,         &
+                 ztmst,paph,zgeoh,pgeo,pten,ws_mst_ztenh,pqen,ws_mst_zqenh,pqsen,    &
+                 ws_mst_zlglac,plude,pmfu,pmfd,ws_mst_zmfus,ws_mst_zmfds,ws_mst_zmfuq,ws_mst_zmfdq,ws_mst_zmful, &
+                 ws_mst_zdmfup,ws_mst_zdmfdp,ws_mst_zdpmel,ptte,pqte,pcte)
 !----------------------------------------------------------------
 !*    9.0      update tendencies for u and u in subroutine cududv
 !----------------------------------------------------------------
       if(lmfdudv) then
       do jk = klev-1 , 2 , -1
         ik = jk + 1
-        do jl = 1,klon
+        do jl = jst,jen
           if ( ldcum(jl) ) then
             if ( jk == kcbot(jl) .and. ktype(jl) < 3 ) then
-              ikb = kdpl(jl)
-              zuu(jl,jk) = puen(jl,ikb-1)
-              zvu(jl,jk) = pven(jl,ikb-1)
+              ikb = ws_mst_kdpl(jl)
+              ws_mst_zuu(jl,jk) = puen(jl,ikb-1)
+              ws_mst_zvu(jl,jk) = pven(jl,ikb-1)
             else if ( jk == kcbot(jl) .and. ktype(jl) == 3 ) then
-              zuu(jl,jk) = puen(jl,jk-1)
-              zvu(jl,jk) = pven(jl,jk-1)
+              ws_mst_zuu(jl,jk) = puen(jl,jk-1)
+              ws_mst_zvu(jl,jk) = pven(jl,jk-1)
             end if
             if ( jk < kcbot(jl) .and. jk >= kctop(jl) ) then
             if(momtrans .eq. 1)then
@@ -945,25 +1405,25 @@
               if ( ktype(jl) == 1 .or. ktype(jl) == 3 ) zfac = 2.
               if ( ktype(jl) == 1 .and. jk <= kctop(jl)+2 ) zfac = 3.
               zerate = pmfu(jl,jk) - pmfu(jl,ik) + &
-                (1.+zfac)*pmfude_rate(jl,jk)
-              zderate = (1.+zfac)*pmfude_rate(jl,jk)
+                (1.+zfac)*ws_mst_pmfude_rate(jl,jk)
+              zderate = (1.+zfac)*ws_mst_pmfude_rate(jl,jk)
               zmfa = 1./max(cmfcmin,pmfu(jl,jk))
-              zuu(jl,jk) = (zuu(jl,ik)*pmfu(jl,ik) + &
-                zerate*puen(jl,jk)-zderate*zuu(jl,ik))*zmfa
-              zvu(jl,jk) = (zvu(jl,ik)*pmfu(jl,ik) + &
-                zerate*pven(jl,jk)-zderate*zvu(jl,ik))*zmfa
+              ws_mst_zuu(jl,jk) = (ws_mst_zuu(jl,ik)*pmfu(jl,ik) + &
+                zerate*puen(jl,jk)-zderate*ws_mst_zuu(jl,ik))*zmfa
+              ws_mst_zvu(jl,jk) = (ws_mst_zvu(jl,ik)*pmfu(jl,ik) + &
+                zerate*pven(jl,jk)-zderate*ws_mst_zvu(jl,ik))*zmfa
             else
               pgf_u = -pgcoef*0.5*(pmfu(jl,ik)*(puen(jl,ik)-puen(jl,jk))+&
                                    pmfu(jl,jk)*(puen(jl,jk)-puen(jl,jk-1)))
               pgf_v = -pgcoef*0.5*(pmfu(jl,ik)*(pven(jl,ik)-pven(jl,jk))+&
                                    pmfu(jl,jk)*(pven(jl,jk)-pven(jl,jk-1)))
-              zerate = pmfu(jl,jk) - pmfu(jl,ik) + pmfude_rate(jl,jk)
-              zderate = pmfude_rate(jl,jk)
+              zerate = pmfu(jl,jk) - pmfu(jl,ik) + ws_mst_pmfude_rate(jl,jk)
+              zderate = ws_mst_pmfude_rate(jl,jk)
               zmfa = 1./max(cmfcmin,pmfu(jl,jk))
-              zuu(jl,jk) = (zuu(jl,ik)*pmfu(jl,ik) + &
-                zerate*puen(jl,jk)-zderate*zuu(jl,ik)+pgf_u)*zmfa
-              zvu(jl,jk) = (zvu(jl,ik)*pmfu(jl,ik) + &
-                zerate*pven(jl,jk)-zderate*zvu(jl,ik)+pgf_v)*zmfa
+              ws_mst_zuu(jl,jk) = (ws_mst_zuu(jl,ik)*pmfu(jl,ik) + &
+                zerate*puen(jl,jk)-zderate*ws_mst_zuu(jl,ik)+pgf_u)*zmfa
+              ws_mst_zvu(jl,jk) = (ws_mst_zvu(jl,ik)*pmfu(jl,ik) + &
+                zerate*pven(jl,jk)-zderate*ws_mst_zvu(jl,ik)+pgf_v)*zmfa
             end if
             end if
           end if
@@ -973,18 +1433,18 @@
       if(lmfdd) then
       do jk = 3 , klev
         ik = jk - 1
-        do jl = 1,klon
+        do jl = jst,jen
           if ( ldcum(jl) ) then
-            if ( jk == idtop(jl) ) then
-              zud(jl,jk) = 0.5*(zuu(jl,jk)+puen(jl,ik))
-              zvd(jl,jk) = 0.5*(zvu(jl,jk)+pven(jl,ik))
-            else if ( jk > idtop(jl) ) then
-              zerate = -pmfd(jl,jk) + pmfd(jl,ik) + pmfdde_rate(jl,jk)
+            if ( jk == ws_mst_idtop(jl) ) then
+              ws_mst_zud(jl,jk) = 0.5*(ws_mst_zuu(jl,jk)+puen(jl,ik))
+              ws_mst_zvd(jl,jk) = 0.5*(ws_mst_zvu(jl,jk)+pven(jl,ik))
+            else if ( jk > ws_mst_idtop(jl) ) then
+              zerate = -pmfd(jl,jk) + pmfd(jl,ik) + ws_mst_pmfdde_rate(jl,jk)
               zmfa = 1./min(-cmfcmin,pmfd(jl,jk))
-              zud(jl,jk) = (zud(jl,ik)*pmfd(jl,ik) - &
-                zerate*puen(jl,ik)+pmfdde_rate(jl,jk)*zud(jl,ik))*zmfa
-              zvd(jl,jk) = (zvd(jl,ik)*pmfd(jl,ik) - &
-                zerate*pven(jl,ik)+pmfdde_rate(jl,jk)*zvd(jl,ik))*zmfa
+              ws_mst_zud(jl,jk) = (ws_mst_zud(jl,ik)*pmfd(jl,ik) - &
+                zerate*puen(jl,ik)+ws_mst_pmfdde_rate(jl,jk)*ws_mst_zud(jl,ik))*zmfa
+              ws_mst_zvd(jl,jk) = (ws_mst_zvd(jl,ik)*pmfd(jl,ik) - &
+                zerate*pven(jl,ik)+ws_mst_pmfdde_rate(jl,jk)*ws_mst_zvd(jl,ik))*zmfa
             end if
           end if
         end do
@@ -993,63 +1453,65 @@
 !   --------------------------------------------------
 !   rescale massfluxes for stability in Momentum
 !------------------------------------------------------------------------
-      zmfs(:) = 1.
+      do jl=jst,jen   ! this call's columns only (whole-array form raced between GPU threads)
+        ws_mst_zmfs(jl) = 1.
+      end do
       do jk = 2 , klev
-        do jl = 1, klon
+        do jl = jst, jen
           if ( ldcum(jl) .and. jk >= kctop(jl)-1 ) then
             zmfmax = (paph(jl,jk)-paph(jl,jk-1))*zcons
             if ( pmfu(jl,jk) > zmfmax .and. jk >= kctop(jl) ) then
-              zmfs(jl) = min(zmfs(jl),zmfmax/pmfu(jl,jk))
+              ws_mst_zmfs(jl) = min(ws_mst_zmfs(jl),zmfmax/pmfu(jl,jk))
             end if
           end if
         end do
       end do
       do jk = 1 , klev
-        do jl = 1, klon
-          zmfuus(jl,jk) = pmfu(jl,jk)
-          zmfdus(jl,jk) = pmfd(jl,jk)
+        do jl = jst, jen
+          ws_mst_zmfuus(jl,jk) = pmfu(jl,jk)
+          ws_mst_zmfdus(jl,jk) = pmfd(jl,jk)
           if ( ldcum(jl) .and. jk >= kctop(jl)-1 ) then
-            zmfuus(jl,jk) = pmfu(jl,jk)*zmfs(jl)
-            zmfdus(jl,jk) = pmfd(jl,jk)*zmfs(jl)
+            ws_mst_zmfuus(jl,jk) = pmfu(jl,jk)*ws_mst_zmfs(jl)
+            ws_mst_zmfdus(jl,jk) = pmfd(jl,jk)*ws_mst_zmfs(jl)
           end if
         end do
       end do
 !*  9.1          update u and v in subroutine cududvn
 !-------------------------------------------------------------------
      do jk = 1 , klev
-        do jl = 1, klon
-          ztenu(jl,jk) = pvom(jl,jk)
-          ztenv(jl,jk) = pvol(jl,jk)
+        do jl = jst, jen
+          ws_mst_ztenu(jl,jk) = pvom(jl,jk)
+          ws_mst_ztenv(jl,jk) = pvol(jl,jk)
         end do
       end do
 
-      call cududvn(klon,klev,itopm2,ktype,kcbot,kctop, &
-                  ldcum,ztmst,paph,puen,pven,zmfuus,zmfdus,zuu,  &
-                  zud,zvu,zvd,pvom,pvol)
+      call cududvn(klon, jst, jen,klev,itopm2,ktype,kcbot,kctop, &
+                  ldcum,ztmst,paph,puen,pven,ws_mst_zmfuus,ws_mst_zmfdus,ws_mst_zuu,  &
+                  ws_mst_zud,ws_mst_zvu,ws_mst_zvd,pvom,pvol)
 
 !  calculate KE dissipation
-      do jl = 1, klon
-        zsum12(jl) = 0.
-        zsum22(jl) = 0.
+      do jl = jst, jen
+        ws_mst_zsum12(jl) = 0.
+        ws_mst_zsum22(jl) = 0.
       end do
         do jk = 1 , klev
-          do jl = 1, klon
-            zuv2(jl,jk) = 0.
+          do jl = jst, jen
+            ws_mst_zuv2(jl,jk) = 0.
             if ( ldcum(jl) .and. jk >= kctop(jl)-1 ) then
               zdz = (paph(jl,jk+1)-paph(jl,jk))
-              zduten = pvom(jl,jk) - ztenu(jl,jk)
-              zdvten = pvol(jl,jk) - ztenv(jl,jk)
-              zuv2(jl,jk) = sqrt(zduten**2+zdvten**2)
-              zsum22(jl) = zsum22(jl) + zuv2(jl,jk)*zdz
-              zsum12(jl) = zsum12(jl) - &
+              zduten = pvom(jl,jk) - ws_mst_ztenu(jl,jk)
+              zdvten = pvol(jl,jk) - ws_mst_ztenv(jl,jk)
+              ws_mst_zuv2(jl,jk) = sqrt(zduten**2+zdvten**2)
+              ws_mst_zsum22(jl) = ws_mst_zsum22(jl) + ws_mst_zuv2(jl,jk)*zdz
+              ws_mst_zsum12(jl) = ws_mst_zsum12(jl) - &
                 (puen(jl,jk)*zduten+pven(jl,jk)*zdvten)*zdz
             end if
           end do
         end do
         do jk = 1 , klev
-          do jl = 1, klon
+          do jl = jst, jen
             if ( ldcum(jl) .and. jk>=kctop(jl)-1 ) then
-              ztdis = rcpd*zsum12(jl)*zuv2(jl,jk)/max(1.e-15_kind_phys,zsum22(jl))
+              ztdis = rcpd*ws_mst_zsum12(jl)*ws_mst_zuv2(jl,jk)/max(1.e-15_kind_phys,ws_mst_zsum22(jl))
               ptte(jl,jk) = ptte(jl,jk) + ztdis
             end if
           end do
@@ -1063,18 +1525,18 @@
 ! ---------------------------------------------------
     if ( .not. lmfscv .or. .not. lmfpen ) then
       do jk = 2 , klev
-        do jl = 1, klon
-          if ( llo2(jl) .and. jk >= kctop(jl)-1 ) then
+        do jl = jst, jen
+          if ( ws_mst_llo2(jl) .and. jk >= kctop(jl)-1 ) then
             ptu(jl,jk) = pten(jl,jk)
             pqu(jl,jk) = pqen(jl,jk)
             plu(jl,jk) = 0.
-            pmfude_rate(jl,jk) = 0.
-            pmfdde_rate(jl,jk) = 0.
+            ws_mst_pmfude_rate(jl,jk) = 0.
+            ws_mst_pmfdde_rate(jl,jk) = 0.
           end if
         end do
       end do
-      do jl = 1, klon
-        if ( llo2(jl) ) then
+      do jl = jst, jen
+        if ( ws_mst_llo2(jl) ) then
           kctop(jl) = klev - 1
           kcbot(jl) = klev - 1
         end if
@@ -1089,7 +1551,7 @@
 !**********************************************
 !
       subroutine cuinin &
-     &    (klon,     klev,     klevp1,   klevm1,   pten,  &
+     &    (klon, jst, jen,     klev,     klevp1,   klevm1,   pten,  &
      &     pqen,     pqsen,    puen,     pven,     pverv, &
      &     pgeo,     paph,     pgeoh,    ptenh,    pqenh, &
      &     pqsenh,   klwmin,   ptu,      pqu,      ptd,   &
@@ -1097,6 +1559,7 @@
      &     pmfu,     pmfd,     pmfus,    pmfds,    pmfuq, &
      &     pmfdq,    pdmfup,   pdmfdp,   pdpmel,   plu,   &
      &     plude,    klab)
+      !$acc routine seq
       implicit none
 !      m.tiedtke         e.c.m.w.f.     12/89
 !***purpose
@@ -1116,7 +1579,9 @@
 ! ----------------------------------------------------------------
 
 !--- input arguments:
+      real(kind=kind_phys):: zz_st   ! one store per element (nvfortran device dropped-store bug)
       integer,intent(in):: klon,klev,klevp1,klevm1
+      integer,intent(in):: jst,jen   ! column range (gpu-port-mmm-ntiedtke)
 
       real(kind=kind_phys),intent(in),dimension(klon,klev):: pten,pqen,pqsen,puen,pven
       real(kind=kind_phys),intent(in),dimension(klon,klev):: pgeo,pverv
@@ -1135,11 +1600,9 @@
       real(kind=kind_phys),intent(inout),dimension(klon,klev):: pdmfup,pdmfdp,plude,pdpmel
 
 !--- local variables and arrays:
-      logical,dimension(klon):: loflag
       integer::  jl,jk
       integer::  icall,ik
       real(kind=kind_phys):: zzs
-      real(kind=kind_phys),dimension(klon):: zph,zwmax
 
 !------------------------------------------------------------
 !*    1.       specify large scale parameters at half levels
@@ -1147,38 +1610,39 @@
 !*             find level of maximum vertical velocity
 ! -----------------------------------------------------------
       do jk=2,klev
-      do jl=1,klon
+      do jl=jst,jen
         ptenh(jl,jk)=(max(cpd*pten(jl,jk-1)+pgeo(jl,jk-1), &
      &             cpd*pten(jl,jk)+pgeo(jl,jk))-pgeoh(jl,jk))*rcpd
         pqenh(jl,jk) = pqen(jl,jk-1)
         pqsenh(jl,jk)= pqsen(jl,jk-1)
-        zph(jl)=paph(jl,jk)
-        loflag(jl)=.true.
+        ws_ini_zph(jl)=paph(jl,jk)
+        ws_ini_loflag(jl)=.true.
       end do
 
       if ( jk >= klev-1 .or. jk < 2 ) cycle
       ik=jk
       icall=0
-      call cuadjtqn(klon,klev,ik,zph,ptenh,pqsenh,loflag,icall)
-      do jl=1,klon
-        pqenh(jl,jk)=min(pqen(jl,jk-1),pqsen(jl,jk-1)) &
+      call cuadjtqn(klon, jst, jen,klev,ik,ws_ini_zph,ptenh,pqsenh,ws_ini_loflag,icall)
+      do jl=jst,jen
+        zz_st=min(pqen(jl,jk-1),pqsen(jl,jk-1)) &
      &            +(pqsenh(jl,jk)-pqsen(jl,jk-1))
-        pqenh(jl,jk)=max(pqenh(jl,jk),0.)
+        zz_st=max(zz_st,0.)
+        pqenh(jl,jk) = zz_st
       end do
       end do
 
-      do jl=1,klon
+      do jl=jst,jen
         ptenh(jl,klev)=(cpd*pten(jl,klev)+pgeo(jl,klev)- &
      &                pgeoh(jl,klev))*rcpd
         pqenh(jl,klev)=pqen(jl,klev)
         ptenh(jl,1)=pten(jl,1)
         pqenh(jl,1)=pqen(jl,1)
         klwmin(jl)=klev
-        zwmax(jl)=0.
+        ws_ini_zwmax(jl)=0.
       end do
 
       do jk=klevm1,2,-1
-      do jl=1,klon
+      do jl=jst,jen
         zzs=max(cpd*ptenh(jl,jk)+pgeoh(jl,jk), &
      &        cpd*ptenh(jl,jk+1)+pgeoh(jl,jk+1))
         ptenh(jl,jk)=(zzs-pgeoh(jl,jk))*rcpd
@@ -1186,9 +1650,9 @@
       end do
 
       do jk=klev,3,-1
-      do jl=1,klon
-        if(pverv(jl,jk).lt.zwmax(jl)) then
-           zwmax(jl)=pverv(jl,jk)
+      do jl=jst,jen
+        if(pverv(jl,jk).lt.ws_ini_zwmax(jl)) then
+           ws_ini_zwmax(jl)=pverv(jl,jk)
            klwmin(jl)=jk
         end if
       end do
@@ -1199,7 +1663,7 @@
       do jk=1,klev
       ik=jk-1
       if(jk.eq.1) ik=1
-      do jl=1,klon
+      do jl=jst,jen
       ptu(jl,jk)=ptenh(jl,jk)
       ptd(jl,jk)=ptenh(jl,jk)
       pqu(jl,jk)=pqenh(jl,jk)
@@ -1219,12 +1683,13 @@
 !  level 3 subroutines
 !--------------------------------------------------------
       subroutine cutypen &
-     &   (  klon,    klev,     klevp1,   klevm1,     pqen, &
+     &   (  klon, jst, jen,    klev,     klevp1,   klevm1,     pqen, &
      &     ptenh,   pqenh,     pqsenh,    pgeoh,     paph, &
      &       hfx,     qfx,       pgeo,    pqsen,      pap, &
      &      pten,    lndj,       cutu,     cuqu,    culab, &
      &     ldcum,   cubot,      cutop,    ktype,    wbase, &
      &      culu,    kdpl)
+      !$acc routine seq
 !      zhang & wang      iprc           2011-2013
 !***purpose.
 !   --------
@@ -1270,7 +1735,9 @@
 !-------------------------------------------------------------------
 
 !--- input arguments:
+      real(kind=kind_phys):: zz_st   ! one store per element (nvfortran device dropped-store bug)
       integer,intent(in):: klon,klev,klevp1,klevm1
+      integer,intent(in):: jst,jen   ! column range (gpu-port-mmm-ntiedtke)
       integer,intent(in),dimension(klon):: lndj
 
       real(kind=kind_phys),intent(in),dimension(klon):: qfx,hfx
@@ -1291,14 +1758,9 @@
 
 !--- local variables and arrays:
       logical:: needreset
-      logical,dimension(klon):: lldcum
-      logical,dimension(klon):: loflag,deepflag,resetflag
 
       integer:: jl,jk,ik,icall,levels
       integer:: nk,is,ikb,ikt
-      integer,dimension(klon):: kctop,kcbot
-      integer,dimension(klon):: zcbase,itoppacel
-      integer,dimension(klon,klev):: klab
 
       real(kind=kind_phys):: rho,part1,part2,root,conw,deltt,deltq
       real(kind=kind_phys):: zz,zdken,zdq
@@ -1309,15 +1771,11 @@
       real(kind=kind_phys):: zqsu,zcor,zdp,zesdp,zalfaw,zfacw,zfaci,zfac,zdsdp,zdqsdt,zdtdp
       real(kind=kind_phys):: zpdifftop, zpdiffbot
 
-      real(kind=kind_phys),dimension(klon):: eta,dz,coef,zqold,zph
-      real(kind=kind_phys),dimension(klon,klev):: dh,dhen,kup,vptu,vten
-      real(kind=kind_phys),dimension(klon,klev):: ptu,pqu,plu
-      real(kind=kind_phys),dimension(klon,klev):: zbuo,abuoy,plude
 
 !--------------------------------------------------------------
-      do jl=1,klon
-        kcbot(jl)=klev
-        kctop(jl)=klev
+      do jl=jst,jen
+        ws_typ_kcbot(jl)=klev
+        ws_typ_kctop(jl)=klev
         kdpl(jl) =klev
         ktype(jl)=0
         wbase(jl)=0.
@@ -1330,25 +1788,25 @@
 ! define deltat and deltaq
 !-----------------------------------------------------------
       do jk=1,klev
-      do jl=1,klon
-          plu(jl,jk)=culu(jl,jk)  ! parcel liquid water
-          ptu(jl,jk)=cutu(jl,jk)  ! parcel temperature
-          pqu(jl,jk)=cuqu(jl,jk)  ! parcel specific humidity
-          klab(jl,jk)=culab(jl,jk)
-           dh(jl,jk)=0.0  ! parcel dry static energy
-         dhen(jl,jk)=0.0  ! environment dry static energy
-          kup(jl,jk)=0.0  ! updraught kinetic energy for parcel
-         vptu(jl,jk)=0.0  ! parcel virtual temperature considering water-loading
-         vten(jl,jk)=0.0  ! environment virtual temperature
-         zbuo(jl,jk)=0.0  ! parcel buoyancy
-         abuoy(jl,jk)=0.0
+      do jl=jst,jen
+          ws_typ_plu(jl,jk)=culu(jl,jk)  ! parcel liquid water
+          ws_typ_ptu(jl,jk)=cutu(jl,jk)  ! parcel temperature
+          ws_typ_pqu(jl,jk)=cuqu(jl,jk)  ! parcel specific humidity
+          ws_typ_klab(jl,jk)=culab(jl,jk)
+           ws_typ_dh(jl,jk)=0.0  ! parcel dry static energy
+         ws_typ_dhen(jl,jk)=0.0  ! environment dry static energy
+          ws_typ_kup(jl,jk)=0.0  ! updraught kinetic energy for parcel
+         ws_typ_vptu(jl,jk)=0.0  ! parcel virtual temperature considering water-loading
+         ws_typ_vten(jl,jk)=0.0  ! environment virtual temperature
+         ws_typ_zbuo(jl,jk)=0.0  ! parcel buoyancy
+         ws_typ_abuoy(jl,jk)=0.0
       end do
       end do
 
-      do jl=1,klon
-         zqold(jl) = 0.
-         lldcum(jl) = .false.
-         loflag(jl) = .true.
+      do jl=jst,jen
+         ws_typ_zqold(jl) = 0.
+         ws_typ_lldcum(jl) = .false.
+         ws_typ_loflag(jl) = .true.
       end do
 
 ! check the levels from lowest level to second top level
@@ -1356,7 +1814,7 @@
 
 ! define the variables at the first level
       if(jk .eq. klevm1) then
-      do jl=1,klon
+      do jl=jst,jen
         rho=pap(jl,klev)/ &
      &         (rd*(pten(jl,klev)*(1.+vtmpc1*pqen(jl,klev))))
         part1 = 1.5*0.4*pgeo(jl,klev)/ &
@@ -1367,114 +1825,115 @@
            conw  = 1.2*(root)**t13
            deltt = max(1.5*hfx(jl)/(rho*cpd*conw),0.)
            deltq = max(1.5*qfx(jl)/(rho*conw),0.)
-           kup(jl,klev) = 0.5*(conw**2)
-           pqu(jl,klev)= pqenh(jl,klev) + deltq
-          dhen(jl,klev)= pgeoh(jl,klev) + ptenh(jl,klev)*cpd
-           dh(jl,klev) = dhen(jl,klev)  + deltt*cpd
-          ptu(jl,klev) = (dh(jl,klev)-pgeoh(jl,klev))*rcpd
-          vptu(jl,klev)=ptu(jl,klev)*(1.+vtmpc1*pqu(jl,klev))
-          vten(jl,klev)=ptenh(jl,klev)*(1.+vtmpc1*pqenh(jl,klev))
-          zbuo(jl,klev)=(vptu(jl,klev)-vten(jl,klev))/vten(jl,klev)
-          klab(jl,klev) = 1
+           ws_typ_kup(jl,klev) = 0.5*(conw**2)
+           ws_typ_pqu(jl,klev)= pqenh(jl,klev) + deltq
+          ws_typ_dhen(jl,klev)= pgeoh(jl,klev) + ptenh(jl,klev)*cpd
+           ws_typ_dh(jl,klev) = ws_typ_dhen(jl,klev)  + deltt*cpd
+          ws_typ_ptu(jl,klev) = (ws_typ_dh(jl,klev)-pgeoh(jl,klev))*rcpd
+          ws_typ_vptu(jl,klev)=ws_typ_ptu(jl,klev)*(1.+vtmpc1*ws_typ_pqu(jl,klev))
+          ws_typ_vten(jl,klev)=ptenh(jl,klev)*(1.+vtmpc1*pqenh(jl,klev))
+          ws_typ_zbuo(jl,klev)=(ws_typ_vptu(jl,klev)-ws_typ_vten(jl,klev))/ws_typ_vten(jl,klev)
+          ws_typ_klab(jl,klev) = 1
         else
-          loflag(jl) = .false.
+          ws_typ_loflag(jl) = .false.
         end if
       end do
       end if
 
       is=0
-      do jl=1,klon
-         if(loflag(jl))then
+      do jl=jst,jen
+         if(ws_typ_loflag(jl))then
             is=is+1
          endif
       enddo
       if(is.eq.0) exit
 
 ! the next levels, we use the variables at the first level as initial values
-      do jl=1,klon
-      if(loflag(jl)) then
-        eta(jl) = 0.8/(pgeo(jl,jk)*zrg)+2.e-4
-        dz(jl)  = (pgeoh(jl,jk)-pgeoh(jl,jk+1))*zrg
-        coef(jl)= 0.5*eta(jl)*dz(jl)
-        dhen(jl,jk) = pgeoh(jl,jk) + cpd*ptenh(jl,jk)
-        dh(jl,jk) = (coef(jl)*(dhen(jl,jk+1)+dhen(jl,jk))&
-     &              +(1.-coef(jl))*dh(jl,jk+1))/(1.+coef(jl))
-        pqu(jl,jk) =(coef(jl)*(pqenh(jl,jk+1)+pqenh(jl,jk))&
-     &              +(1.-coef(jl))*pqu(jl,jk+1))/(1.+coef(jl))
-        ptu(jl,jk) = (dh(jl,jk)-pgeoh(jl,jk))*rcpd
-        zqold(jl) = pqu(jl,jk)
-        zph(jl)=paph(jl,jk)
+      do jl=jst,jen
+      if(ws_typ_loflag(jl)) then
+        ws_typ_eta(jl) = 0.8/(pgeo(jl,jk)*zrg)+2.e-4
+        ws_typ_dz(jl)  = (pgeoh(jl,jk)-pgeoh(jl,jk+1))*zrg
+        ws_typ_coef(jl)= 0.5*ws_typ_eta(jl)*ws_typ_dz(jl)
+        ws_typ_dhen(jl,jk) = pgeoh(jl,jk) + cpd*ptenh(jl,jk)
+        ws_typ_dh(jl,jk) = (ws_typ_coef(jl)*(ws_typ_dhen(jl,jk+1)+ws_typ_dhen(jl,jk))&
+     &              +(1.-ws_typ_coef(jl))*ws_typ_dh(jl,jk+1))/(1.+ws_typ_coef(jl))
+        ws_typ_pqu(jl,jk) =(ws_typ_coef(jl)*(pqenh(jl,jk+1)+pqenh(jl,jk))&
+     &              +(1.-ws_typ_coef(jl))*ws_typ_pqu(jl,jk+1))/(1.+ws_typ_coef(jl))
+        ws_typ_ptu(jl,jk) = (ws_typ_dh(jl,jk)-pgeoh(jl,jk))*rcpd
+        ws_typ_zqold(jl) = ws_typ_pqu(jl,jk)
+        ws_typ_zph(jl)=paph(jl,jk)
       end if
       end do
 ! check if the parcel is saturated
       ik=jk
       icall=1
-      call cuadjtqn(klon,klev,ik,zph,ptu,pqu,loflag,icall)
-      do jl=1,klon
-        if( loflag(jl) ) then
-          zdq = max((zqold(jl) - pqu(jl,jk)),0.)
-          plu(jl,jk) = plu(jl,jk+1) + zdq
-          zlglac=zdq*((1.-foealfa(ptu(jl,jk))) - &
-                      (1.-foealfa(ptu(jl,jk+1))))
-          plu(jl,jk) = min(plu(jl,jk),5.e-3)
-          dh(jl,jk) =  pgeoh(jl,jk) + cpd*(ptu(jl,jk)+ralfdcp*zlglac)
+      call cuadjtqn(klon, jst, jen,klev,ik,ws_typ_zph,ws_typ_ptu,ws_typ_pqu,ws_typ_loflag,icall)
+      do jl=jst,jen
+        if( ws_typ_loflag(jl) ) then
+          zdq = max((ws_typ_zqold(jl) - ws_typ_pqu(jl,jk)),0.)
+          zz_st = ws_typ_plu(jl,jk+1) + zdq
+          zlglac=zdq*((1.-foealfa(ws_typ_ptu(jl,jk))) - &
+                      (1.-foealfa(ws_typ_ptu(jl,jk+1))))
+          zz_st = min(zz_st,5.e-3)
+          ws_typ_plu(jl,jk) = zz_st
+          ws_typ_dh(jl,jk) =  pgeoh(jl,jk) + cpd*(ws_typ_ptu(jl,jk)+ralfdcp*zlglac)
 ! compute the updraft speed
-          vptu(jl,jk) = ptu(jl,jk)*(1.+vtmpc1*pqu(jl,jk)-plu(jl,jk))+&
+          ws_typ_vptu(jl,jk) = ws_typ_ptu(jl,jk)*(1.+vtmpc1*ws_typ_pqu(jl,jk)-ws_typ_plu(jl,jk))+&
                         ralfdcp*zlglac
-          vten(jl,jk) = ptenh(jl,jk)*(1.+vtmpc1*pqenh(jl,jk))
-          zbuo(jl,jk) = (vptu(jl,jk) - vten(jl,jk))/vten(jl,jk)
-          abuoy(jl,jk)=(zbuo(jl,jk)+zbuo(jl,jk+1))*0.5*g
-          atop1 = 1.0 - 2.*coef(jl)
-          atop2 = 2.0*dz(jl)*abuoy(jl,jk)
-          abot =  1.0 + 2.*coef(jl)
-          kup(jl,jk)  = (atop1*kup(jl,jk+1) + atop2) / abot
+          ws_typ_vten(jl,jk) = ptenh(jl,jk)*(1.+vtmpc1*pqenh(jl,jk))
+          ws_typ_zbuo(jl,jk) = (ws_typ_vptu(jl,jk) - ws_typ_vten(jl,jk))/ws_typ_vten(jl,jk)
+          ws_typ_abuoy(jl,jk)=(ws_typ_zbuo(jl,jk)+ws_typ_zbuo(jl,jk+1))*0.5*g
+          atop1 = 1.0 - 2.*ws_typ_coef(jl)
+          atop2 = 2.0*ws_typ_dz(jl)*ws_typ_abuoy(jl,jk)
+          abot =  1.0 + 2.*ws_typ_coef(jl)
+          ws_typ_kup(jl,jk)  = (atop1*ws_typ_kup(jl,jk+1) + atop2) / abot
 
 ! let's find the exact cloud base
-         if ( plu(jl,jk) > 0. .and. klab(jl,jk+1) == 1 ) then
+         if ( ws_typ_plu(jl,jk) > 0. .and. ws_typ_klab(jl,jk+1) == 1 ) then
               ik = jk + 1
-              zqsu = foeewm(ptu(jl,ik))/paph(jl,ik)
+              zqsu = foeewm(ws_typ_ptu(jl,ik))/paph(jl,ik)
               zqsu = min(0.5_kind_phys,zqsu)
               zcor = 1./(1.-vtmpc1*zqsu)
               zqsu = zqsu*zcor
-              zdq = min(0._kind_phys,pqu(jl,ik)-zqsu)
-              zalfaw = foealfa(ptu(jl,ik))
-              zfacw = c5les/((ptu(jl,ik)-c4les)**2)
-              zfaci = c5ies/((ptu(jl,ik)-c4ies)**2)
+              zdq = min(0._kind_phys,ws_typ_pqu(jl,ik)-zqsu)
+              zalfaw = foealfa(ws_typ_ptu(jl,ik))
+              zfacw = c5les/((ws_typ_ptu(jl,ik)-c4les)**2)
+              zfaci = c5ies/((ws_typ_ptu(jl,ik)-c4ies)**2)
               zfac = zalfaw*zfacw + (1.-zalfaw)*zfaci
-              zesdp = foeewm(ptu(jl,ik))/paph(jl,ik)
+              zesdp = foeewm(ws_typ_ptu(jl,ik))/paph(jl,ik)
               zcor = 1./(1.-vtmpc1*zesdp)
               zdqsdt = zfac*zcor*zqsu
-              zdtdp = rd*ptu(jl,ik)/(cpd*paph(jl,ik))
+              zdtdp = rd*ws_typ_ptu(jl,ik)/(cpd*paph(jl,ik))
               zdp = zdq/(zdqsdt*zdtdp)
-              zcbase(jl) = paph(jl,ik) + zdp
+              ws_typ_zcbase(jl) = paph(jl,ik) + zdp
 ! chose nearest half level as cloud base (jk or jk+1)
-              zpdifftop = zcbase(jl) - paph(jl,jk)
-              zpdiffbot = paph(jl,jk+1) - zcbase(jl)
-              if ( zpdifftop > zpdiffbot .and. kup(jl,jk+1) > 0. ) then
+              zpdifftop = ws_typ_zcbase(jl) - paph(jl,jk)
+              zpdiffbot = paph(jl,jk+1) - ws_typ_zcbase(jl)
+              if ( zpdifftop > zpdiffbot .and. ws_typ_kup(jl,jk+1) > 0. ) then
                 ikb = min(klev-1,jk+1)
-                klab(jl,ikb) = 2
-                klab(jl,jk) = 2
-                kcbot(jl) = ikb
-                plu(jl,jk+1) = 1.0e-8
-              else if ( zpdifftop <= zpdiffbot .and.kup(jl,jk) > 0. ) then
-                klab(jl,jk) = 2
-                kcbot(jl) = jk
+                ws_typ_klab(jl,ikb) = 2
+                ws_typ_klab(jl,jk) = 2
+                ws_typ_kcbot(jl) = ikb
+                ws_typ_plu(jl,jk+1) = 1.0e-8
+              else if ( zpdifftop <= zpdiffbot .and.ws_typ_kup(jl,jk) > 0. ) then
+                ws_typ_klab(jl,jk) = 2
+                ws_typ_kcbot(jl) = jk
               end if
           end if
 
-          if(kup(jl,jk) .lt. 0.)then
-            loflag(jl) = .false.
-            if(plu(jl,jk+1) .gt. 0.) then
-              kctop(jl) = jk
-              lldcum(jl) = .true.
+          if(ws_typ_kup(jl,jk) .lt. 0.)then
+            ws_typ_loflag(jl) = .false.
+            if(ws_typ_plu(jl,jk+1) .gt. 0.) then
+              ws_typ_kctop(jl) = jk
+              ws_typ_lldcum(jl) = .true.
             else
-              lldcum(jl) = .false.
+              ws_typ_lldcum(jl) = .false.
             end if
           else 
-            if(plu(jl,jk) .gt. 0.)then
-              klab(jl,jk)=2
+            if(ws_typ_plu(jl,jk) .gt. 0.)then
+              ws_typ_klab(jl,jk)=2
             else
-              klab(jl,jk)=1
+              ws_typ_klab(jl,jk)=1
             end if
           end if
         end if
@@ -1482,14 +1941,14 @@
 
       end do ! end all the levels
 
-      do jl=1,klon
-        ikb = kcbot(jl)
-        ikt = kctop(jl)
-        if(paph(jl,ikb) - paph(jl,ikt) > zdnoprc) lldcum(jl) = .false.
-        if(lldcum(jl)) then
+      do jl=jst,jen
+        ikb = ws_typ_kcbot(jl)
+        ikt = ws_typ_kctop(jl)
+        if(paph(jl,ikb) - paph(jl,ikt) > zdnoprc) ws_typ_lldcum(jl) = .false.
+        if(ws_typ_lldcum(jl)) then
             ktype(jl) = 2
             ldcum(jl) = .true.
-            wbase(jl) = sqrt(max(2.*kup(jl,ikb),0.))
+            wbase(jl) = sqrt(max(2.*ws_typ_kup(jl,ikb),0.))
             cubot(jl) = ikb
             cutop(jl) = ikt
             kdpl(jl)  = klev
@@ -1503,13 +1962,13 @@
       end do
 
       do jk=klev,1,-1
-       do jl=1,klon
-           ikt = kctop(jl)
+       do jl=jst,jen
+           ikt = ws_typ_kctop(jl)
            if(jk .ge. ikt)then
-             culab(jl,jk) = klab(jl,jk)
-             cutu(jl,jk)  = ptu(jl,jk)
-             cuqu(jl,jk)  = pqu(jl,jk)
-             culu(jl,jk)  = plu(jl,jk)
+             culab(jl,jk) = ws_typ_klab(jl,jk)
+             cutu(jl,jk)  = ws_typ_ptu(jl,jk)
+             cuqu(jl,jk)  = ws_typ_pqu(jl,jk)
+             culu(jl,jk)  = ws_typ_plu(jl,jk)
            end if
        end do
       end do
@@ -1523,47 +1982,47 @@
 ! assume the mix-layer is 60hPa
       deltt = 0.2
       deltq = 1.0e-4
-      do jl=1,klon
-        deepflag(jl) = .false.
+      do jl=jst,jen
+        ws_typ_deepflag(jl) = .false.
       end do
 
       do jk=klev,1,-1
-       do jl=1,klon
-         if((paph(jl,klev+1)-paph(jl,jk)) .lt. 350.e2) itoppacel(jl) = jk
+       do jl=jst,jen
+         if((paph(jl,klev+1)-paph(jl,jk)) .lt. 350.e2) ws_typ_itoppacel(jl) = jk
        end do
       end do
 
       do levels=klevm1-1,klev/2+1,-1 ! loop starts
         do jk=1,klev
-          do jl=1,klon
-             plu(jl,jk)=0.0  ! parcel liquid water
-             ptu(jl,jk)=0.0  ! parcel temperature
-             pqu(jl,jk)=0.0  ! parcel specific humidity
-             dh(jl,jk)=0.0   ! parcel dry static energy
-             dhen(jl,jk)=0.0  ! environment dry static energy
-             kup(jl,jk)=0.0   ! updraught kinetic energy for parcel
-             vptu(jl,jk)=0.0  ! parcel virtual temperature consideringwater-loading
-             vten(jl,jk)=0.0  ! environment virtual temperature
-             abuoy(jl,jk)=0.0
-             zbuo(jl,jk)=0.0
-             klab(jl,jk)=0
+          do jl=jst,jen
+             ws_typ_plu(jl,jk)=0.0  ! parcel liquid water
+             ws_typ_ptu(jl,jk)=0.0  ! parcel temperature
+             ws_typ_pqu(jl,jk)=0.0  ! parcel specific humidity
+             ws_typ_dh(jl,jk)=0.0   ! parcel dry static energy
+             ws_typ_dhen(jl,jk)=0.0  ! environment dry static energy
+             ws_typ_kup(jl,jk)=0.0   ! updraught kinetic energy for parcel
+             ws_typ_vptu(jl,jk)=0.0  ! parcel virtual temperature consideringwater-loading
+             ws_typ_vten(jl,jk)=0.0  ! environment virtual temperature
+             ws_typ_abuoy(jl,jk)=0.0
+             ws_typ_zbuo(jl,jk)=0.0
+             ws_typ_klab(jl,jk)=0
           end do
         end do
 
-        do jl=1,klon
-           kcbot(jl)    =  levels
-           kctop(jl)    =  levels
-           zqold(jl)    = 0.
-           lldcum(jl)   = .false.
-           resetflag(jl)= .false.
-           loflag(jl)   = (.not. deepflag(jl)) .and. (levels.ge.itoppacel(jl))
+        do jl=jst,jen
+           ws_typ_kcbot(jl)    =  levels
+           ws_typ_kctop(jl)    =  levels
+           ws_typ_zqold(jl)    = 0.
+           ws_typ_lldcum(jl)   = .false.
+           ws_typ_resetflag(jl)= .false.
+           ws_typ_loflag(jl)   = (.not. ws_typ_deepflag(jl)) .and. (levels.ge.ws_typ_itoppacel(jl))
         end do
 
 ! start the inner loop to search the deep convection points
       do jk=levels,2,-1
         is=0
-        do jl=1,klon
-         if(loflag(jl))then
+        do jl=jst,jen
+         if(ws_typ_loflag(jl))then
             is=is+1
          endif
         enddo
@@ -1571,8 +2030,8 @@
 
 ! define the variables at the departure level
         if(jk .eq. levels) then
-          do jl=1,klon
-          if(loflag(jl)) then
+          do jl=jst,jen
+          if(ws_typ_loflag(jl)) then
             if((paph(jl,klev+1)-paph(jl,jk)) < 60.e2) then
               tmix=0.
               qmix=0.
@@ -1596,106 +2055,107 @@
               zmix=pgeoh(jl,jk+1)
             end if
 
-            pqu(jl,jk+1) = qmix + deltq
-            dhen(jl,jk+1)= zmix + tmix*cpd
-            dh(jl,jk+1)  = dhen(jl,jk+1) + deltt*cpd
-            ptu(jl,jk+1) = (dh(jl,jk+1)-pgeoh(jl,jk+1))*rcpd
-            kup(jl,jk+1) = 0.5
-            klab(jl,jk+1)= 1
-            vptu(jl,jk+1)=ptu(jl,jk+1)*(1.+vtmpc1*pqu(jl,jk+1))
-            vten(jl,jk+1)=ptenh(jl,jk+1)*(1.+vtmpc1*pqenh(jl,jk+1))
-            zbuo(jl,jk+1)=(vptu(jl,jk+1)-vten(jl,jk+1))/vten(jl,jk+1)
+            ws_typ_pqu(jl,jk+1) = qmix + deltq
+            ws_typ_dhen(jl,jk+1)= zmix + tmix*cpd
+            ws_typ_dh(jl,jk+1)  = ws_typ_dhen(jl,jk+1) + deltt*cpd
+            ws_typ_ptu(jl,jk+1) = (ws_typ_dh(jl,jk+1)-pgeoh(jl,jk+1))*rcpd
+            ws_typ_kup(jl,jk+1) = 0.5
+            ws_typ_klab(jl,jk+1)= 1
+            ws_typ_vptu(jl,jk+1)=ws_typ_ptu(jl,jk+1)*(1.+vtmpc1*ws_typ_pqu(jl,jk+1))
+            ws_typ_vten(jl,jk+1)=ptenh(jl,jk+1)*(1.+vtmpc1*pqenh(jl,jk+1))
+            ws_typ_zbuo(jl,jk+1)=(ws_typ_vptu(jl,jk+1)-ws_typ_vten(jl,jk+1))/ws_typ_vten(jl,jk+1)
           end if
           end do
         end if
 
 ! the next levels, we use the variables at the first level as initial values
-        do jl=1,klon
-           if(loflag(jl)) then
+        do jl=jst,jen
+           if(ws_typ_loflag(jl)) then
 ! define the fscale
              fscale = min(1._kind_phys,(pqsen(jl,jk)/pqsen(jl,levels))**3)
-             eta(jl) = 1.75e-3*fscale
-             dz(jl)  = (pgeoh(jl,jk)-pgeoh(jl,jk+1))*zrg
-             coef(jl)= 0.5*eta(jl)*dz(jl)
-             dhen(jl,jk) = pgeoh(jl,jk) + cpd*ptenh(jl,jk)
-             dh(jl,jk) = (coef(jl)*(dhen(jl,jk+1)+dhen(jl,jk))&
-     &              +(1.-coef(jl))*dh(jl,jk+1))/(1.+coef(jl))
-             pqu(jl,jk) =(coef(jl)*(pqenh(jl,jk+1)+pqenh(jl,jk))&
-     &              +(1.-coef(jl))*pqu(jl,jk+1))/(1.+coef(jl))
-             ptu(jl,jk) = (dh(jl,jk)-pgeoh(jl,jk))*rcpd
-             zqold(jl) = pqu(jl,jk)
-             zph(jl)=paph(jl,jk)
+             ws_typ_eta(jl) = 1.75e-3*fscale
+             ws_typ_dz(jl)  = (pgeoh(jl,jk)-pgeoh(jl,jk+1))*zrg
+             ws_typ_coef(jl)= 0.5*ws_typ_eta(jl)*ws_typ_dz(jl)
+             ws_typ_dhen(jl,jk) = pgeoh(jl,jk) + cpd*ptenh(jl,jk)
+             ws_typ_dh(jl,jk) = (ws_typ_coef(jl)*(ws_typ_dhen(jl,jk+1)+ws_typ_dhen(jl,jk))&
+     &              +(1.-ws_typ_coef(jl))*ws_typ_dh(jl,jk+1))/(1.+ws_typ_coef(jl))
+             ws_typ_pqu(jl,jk) =(ws_typ_coef(jl)*(pqenh(jl,jk+1)+pqenh(jl,jk))&
+     &              +(1.-ws_typ_coef(jl))*ws_typ_pqu(jl,jk+1))/(1.+ws_typ_coef(jl))
+             ws_typ_ptu(jl,jk) = (ws_typ_dh(jl,jk)-pgeoh(jl,jk))*rcpd
+             ws_typ_zqold(jl) = ws_typ_pqu(jl,jk)
+             ws_typ_zph(jl)=paph(jl,jk)
            end if
         end do
 ! check if the parcel is saturated
         ik=jk
         icall=1
-        call cuadjtqn(klon,klev,ik,zph,ptu,pqu,loflag,icall)
+        call cuadjtqn(klon, jst, jen,klev,ik,ws_typ_zph,ws_typ_ptu,ws_typ_pqu,ws_typ_loflag,icall)
 
-      do jl=1,klon
-        if( loflag(jl) ) then
-          zdq = max((zqold(jl) - pqu(jl,jk)),0.)
-          plu(jl,jk) = plu(jl,jk+1) + zdq
-          zlglac=zdq*((1.-foealfa(ptu(jl,jk))) - &
-                      (1.-foealfa(ptu(jl,jk+1))))
-          plu(jl,jk) = 0.5*plu(jl,jk)
-          dh(jl,jk) =  pgeoh(jl,jk) + cpd*(ptu(jl,jk)+ralfdcp*zlglac)
+      do jl=jst,jen
+        if( ws_typ_loflag(jl) ) then
+          zdq = max((ws_typ_zqold(jl) - ws_typ_pqu(jl,jk)),0.)
+          zz_st = ws_typ_plu(jl,jk+1) + zdq
+          zlglac=zdq*((1.-foealfa(ws_typ_ptu(jl,jk))) - &
+                      (1.-foealfa(ws_typ_ptu(jl,jk+1))))
+          zz_st = 0.5*zz_st
+          ws_typ_plu(jl,jk) = zz_st
+          ws_typ_dh(jl,jk) =  pgeoh(jl,jk) + cpd*(ws_typ_ptu(jl,jk)+ralfdcp*zlglac)
 ! compute the updraft speed
-          vptu(jl,jk) = ptu(jl,jk)*(1.+vtmpc1*pqu(jl,jk)-plu(jl,jk))+&
+          ws_typ_vptu(jl,jk) = ws_typ_ptu(jl,jk)*(1.+vtmpc1*ws_typ_pqu(jl,jk)-ws_typ_plu(jl,jk))+&
                         ralfdcp*zlglac
-          vten(jl,jk) = ptenh(jl,jk)*(1.+vtmpc1*pqenh(jl,jk))
-          zbuo(jl,jk) = (vptu(jl,jk) - vten(jl,jk))/vten(jl,jk)
-          abuoy(jl,jk)=(zbuo(jl,jk)+zbuo(jl,jk+1))*0.5*g
-          atop1 = 1.0 - 2.*coef(jl)
-          atop2 = 2.0*dz(jl)*abuoy(jl,jk)
-          abot =  1.0 + 2.*coef(jl)
-          kup(jl,jk)  = (atop1*kup(jl,jk+1) + atop2) / abot
+          ws_typ_vten(jl,jk) = ptenh(jl,jk)*(1.+vtmpc1*pqenh(jl,jk))
+          ws_typ_zbuo(jl,jk) = (ws_typ_vptu(jl,jk) - ws_typ_vten(jl,jk))/ws_typ_vten(jl,jk)
+          ws_typ_abuoy(jl,jk)=(ws_typ_zbuo(jl,jk)+ws_typ_zbuo(jl,jk+1))*0.5*g
+          atop1 = 1.0 - 2.*ws_typ_coef(jl)
+          atop2 = 2.0*ws_typ_dz(jl)*ws_typ_abuoy(jl,jk)
+          abot =  1.0 + 2.*ws_typ_coef(jl)
+          ws_typ_kup(jl,jk)  = (atop1*ws_typ_kup(jl,jk+1) + atop2) / abot
 ! let's find the exact cloud base
-          if ( plu(jl,jk) > 0. .and. klab(jl,jk+1) == 1 ) then
+          if ( ws_typ_plu(jl,jk) > 0. .and. ws_typ_klab(jl,jk+1) == 1 ) then
               ik = jk + 1
-              zqsu = foeewm(ptu(jl,ik))/paph(jl,ik)
+              zqsu = foeewm(ws_typ_ptu(jl,ik))/paph(jl,ik)
               zqsu = min(0.5_kind_phys,zqsu)
               zcor = 1./(1.-vtmpc1*zqsu)
               zqsu = zqsu*zcor
-              zdq = min(0._kind_phys,pqu(jl,ik)-zqsu)
-              zalfaw = foealfa(ptu(jl,ik))
-              zfacw = c5les/((ptu(jl,ik)-c4les)**2)
-              zfaci = c5ies/((ptu(jl,ik)-c4ies)**2)
+              zdq = min(0._kind_phys,ws_typ_pqu(jl,ik)-zqsu)
+              zalfaw = foealfa(ws_typ_ptu(jl,ik))
+              zfacw = c5les/((ws_typ_ptu(jl,ik)-c4les)**2)
+              zfaci = c5ies/((ws_typ_ptu(jl,ik)-c4ies)**2)
               zfac = zalfaw*zfacw + (1.-zalfaw)*zfaci
-              zesdp = foeewm(ptu(jl,ik))/paph(jl,ik)
+              zesdp = foeewm(ws_typ_ptu(jl,ik))/paph(jl,ik)
               zcor = 1./(1.-vtmpc1*zesdp)
               zdqsdt = zfac*zcor*zqsu
-              zdtdp = rd*ptu(jl,ik)/(cpd*paph(jl,ik))
+              zdtdp = rd*ws_typ_ptu(jl,ik)/(cpd*paph(jl,ik))
               zdp = zdq/(zdqsdt*zdtdp)
-              zcbase(jl) = paph(jl,ik) + zdp
+              ws_typ_zcbase(jl) = paph(jl,ik) + zdp
 ! chose nearest half level as cloud base (jk or jk+1)
-              zpdifftop = zcbase(jl) - paph(jl,jk)
-              zpdiffbot = paph(jl,jk+1) - zcbase(jl)
-              if ( zpdifftop > zpdiffbot .and. kup(jl,jk+1) > 0. ) then
+              zpdifftop = ws_typ_zcbase(jl) - paph(jl,jk)
+              zpdiffbot = paph(jl,jk+1) - ws_typ_zcbase(jl)
+              if ( zpdifftop > zpdiffbot .and. ws_typ_kup(jl,jk+1) > 0. ) then
                 ikb = min(klev-1,jk+1)
-                klab(jl,ikb) = 2
-                klab(jl,jk) = 2
-                kcbot(jl) = ikb
-                plu(jl,jk+1) = 1.0e-8
-              else if ( zpdifftop <= zpdiffbot .and.kup(jl,jk) > 0. ) then
-                klab(jl,jk) = 2
-                kcbot(jl) = jk
+                ws_typ_klab(jl,ikb) = 2
+                ws_typ_klab(jl,jk) = 2
+                ws_typ_kcbot(jl) = ikb
+                ws_typ_plu(jl,jk+1) = 1.0e-8
+              else if ( zpdifftop <= zpdiffbot .and.ws_typ_kup(jl,jk) > 0. ) then
+                ws_typ_klab(jl,jk) = 2
+                ws_typ_kcbot(jl) = jk
               end if
           end if
 
-          if(kup(jl,jk) .lt. 0.)then
-            loflag(jl) = .false.
-            if(plu(jl,jk+1) .gt. 0.) then
-              kctop(jl) = jk
-              lldcum(jl) = .true.
+          if(ws_typ_kup(jl,jk) .lt. 0.)then
+            ws_typ_loflag(jl) = .false.
+            if(ws_typ_plu(jl,jk+1) .gt. 0.) then
+              ws_typ_kctop(jl) = jk
+              ws_typ_lldcum(jl) = .true.
             else
-              lldcum(jl) = .false.
+              ws_typ_lldcum(jl) = .false.
             end if
           else
-            if(plu(jl,jk) .gt. 0.)then
-              klab(jl,jk)=2
+            if(ws_typ_plu(jl,jk) .gt. 0.)then
+              ws_typ_klab(jl,jk)=2
             else
-              klab(jl,jk)=1
+              ws_typ_klab(jl,jk)=1
             end if
           end if
         end if
@@ -1704,34 +2164,34 @@
       end do ! end all the levels
 
       needreset = .false.
-      do jl=1,klon
-        ikb = kcbot(jl)
-        ikt = kctop(jl)
-        if(paph(jl,ikb) - paph(jl,ikt) < zdnoprc) lldcum(jl) = .false.
-        if(lldcum(jl)) then
+      do jl=jst,jen
+        ikb = ws_typ_kcbot(jl)
+        ikt = ws_typ_kctop(jl)
+        if(paph(jl,ikb) - paph(jl,ikt) < zdnoprc) ws_typ_lldcum(jl) = .false.
+        if(ws_typ_lldcum(jl)) then
          ktype(jl)    = 1
          ldcum(jl)    = .true.
-         deepflag(jl) = .true.
-         wbase(jl)    = sqrt(max(2.*kup(jl,ikb),0.))
+         ws_typ_deepflag(jl) = .true.
+         wbase(jl)    = sqrt(max(2.*ws_typ_kup(jl,ikb),0.))
          cubot(jl)    = ikb
          cutop(jl)    = ikt
          kdpl(jl)     = levels+1
          needreset    = .true.
-         resetflag(jl)= .true.
+         ws_typ_resetflag(jl)= .true.
         end if
       end do
 
       if(needreset) then
       do jk=klev,1,-1
-        do jl=1,klon
-          if(resetflag(jl)) then
-            ikt = kctop(jl)
+        do jl=jst,jen
+          if(ws_typ_resetflag(jl)) then
+            ikt = ws_typ_kctop(jl)
             ikb = kdpl(jl)
             if(jk .le. ikb .and. jk .ge. ikt )then
-             culab(jl,jk) = klab(jl,jk)
-             cutu(jl,jk)  = ptu(jl,jk)
-             cuqu(jl,jk)  = pqu(jl,jk)
-             culu(jl,jk)  = plu(jl,jk)
+             culab(jl,jk) = ws_typ_klab(jl,jk)
+             cutu(jl,jk)  = ws_typ_ptu(jl,jk)
+             cuqu(jl,jk)  = ws_typ_pqu(jl,jk)
+             culu(jl,jk)  = ws_typ_plu(jl,jk)
             else
              culab(jl,jk) = 1
              cutu(jl,jk)  = ptenh(jl,jk)
@@ -1753,7 +2213,7 @@
 !    level 3 subroutines 'cuascn'
 !-----------------------------------------------------------------
       subroutine cuascn &
-     &    (klon,     klev,     klevp1,   klevm1,   ptenh,   &
+     &    (klon, jst, jen,     klev,     klevp1,   klevm1,   ptenh,   &
      &     pqenh,    puen,     pven,     pten,     pqen,    &
      &     pqsen,    pgeo,     pgeoh,    pap,      paph,    &
      &     pqte,     pverv,    klwmin,   ldcum,    phcbase, &
@@ -1763,6 +2223,7 @@
      &     kcbot,    kctop,    kctop0,   kcum,     ztmst,   &
      &     pqsenh,   plglac,   lndj,     wup,      wbase,   &
      &     kdpl,     pmfude_rate)
+      !$acc routine seq
 
       implicit none
 !     this routine does the calculations for cloud ascents
@@ -1836,7 +2297,9 @@
 !       kcum [icum] - flag to control the call
 
 !--- input arguments:
+      real(kind=kind_phys):: zz_st   ! one store per element (nvfortran device dropped-store bug)
       integer,intent(in):: klev,klon,klevp1,klevm1
+      integer,intent(in):: jst,jen   ! column range (gpu-port-mmm-ntiedtke)
       integer,intent(in),dimension(klon):: lndj
       integer,intent(in),dimension(klon):: klwmin
       integer,intent(in),dimension(klon):: kdpl
@@ -1868,11 +2331,9 @@
 
 !--- local variables and arrays:
       logical:: llo2,llo3
-      logical,dimension(klon):: loflag,llo1
 
       integer:: jl,jk
       integer::ikb,icum,itopm2,ik,icall,is,jlm,jll
-      integer,dimension(klon):: jlx
 
       real(kind=kind_phys):: zcons2,zfacbuo,zprcdgw,z_cwdrag,z_cldmax,z_cwifrac,z_cprc2
       real(kind=kind_phys):: zmftest,zmfmax,zqeen,zseen,zscde,zqude
@@ -1883,9 +2344,6 @@
       real(kind=kind_phys):: zfac,zbuoc,zdkbuo,zdken,zvv,zarg,zchange,zxe,zxs,zdshrd
       real(kind=kind_phys):: atop1,atop2,abot
 
-      real(kind=kind_phys),dimension(klon):: eta,dz,zoentr,zdpmean
-      real(kind=kind_phys),dimension(klon):: zph,zdmfen,zdmfde,zmfuu,zmfuv,zpbase,zqold,zluold,zprecip
-      real(kind=kind_phys),dimension(klon,klev):: zlrain,zbuo,kup,zodetr,pdmfen
 
 !--------------------------------
 !*    1.       specify parameters
@@ -1901,11 +2359,11 @@
 !     2.        set default values
 !---------------------------------
       llo3 = .false.
-      do jl=1,klon
-        zluold(jl)=0.
+      do jl=jst,jen
+        ws_asc_zluold(jl)=0.
         wup(jl)=0.
-        zdpmean(jl)=0.
-        zoentr(jl)=0.
+        ws_asc_zdpmean(jl)=0.
+        ws_asc_zoentr(jl)=0.
         if(.not.ldcum(jl)) then
           ktype(jl)=0
           kcbot(jl) = -1
@@ -1916,7 +2374,7 @@
 
  ! initialize variout quantities
       do jk=1,klev
-      do jl=1,klon
+      do jl=jst,jen
           if(jk.ne.kcbot(jl)) plu(jl,jk)=0.
           pmfu(jl,jk)=0.
           pmfus(jl,jk)=0.
@@ -1925,27 +2383,27 @@
           plude(jl,jk)=0.
           plglac(jl,jk)=0.
           pdmfup(jl,jk)=0.
-          zlrain(jl,jk)=0.
-          zbuo(jl,jk)=0.
-          kup(jl,jk)=0.
-          pdmfen(jl,jk) = 0.
+          ws_asc_zlrain(jl,jk)=0.
+          ws_asc_zbuo(jl,jk)=0.
+          ws_asc_kup(jl,jk)=0.
+          ws_asc_pdmfen(jl,jk) = 0.
           pmfude_rate(jl,jk) = 0.
           if(.not.ldcum(jl).or.ktype(jl).eq.3) klab(jl,jk)=0
           if(.not.ldcum(jl).and.paph(jl,jk).lt.4.e4) kctop0(jl)=jk
       end do
       end do
 
-      do jl = 1,klon
+      do jl = jst,jen
         if ( ktype(jl) == 3 ) ldcum(jl) = .false.
       end do
 !------------------------------------------------
 !     3.0      initialize values at cloud base level
 !------------------------------------------------
-      do jl=1,klon
+      do jl=jst,jen
         kctop(jl)=kcbot(jl)
         if(ldcum(jl)) then
           ikb = kcbot(jl)
-          kup(jl,ikb) = 0.5*wbase(jl)**2
+          ws_asc_kup(jl,ikb) = 0.5*wbase(jl)**2
           pmfu(jl,ikb) = pmfub(jl)
           pmfus(jl,ikb) = pmfub(jl)*(cpd*ptu(jl,ikb)+pgeoh(jl,ikb))
           pmfuq(jl,ikb) = pmfub(jl)*pqu(jl,ikb)
@@ -1966,27 +2424,27 @@
 ! ---------------------------------------------------------------------
       ik=jk
       call cubasmcn&
-     &    (klon,     klev,     klevm1,   ik,      pten,          &
+     &    (klon, jst, jen,     klev,     klevm1,   ik,      pten,          &
      &     pqen,     pqsen,    puen,     pven,    pverv,         &
-     &     pgeo,     pgeoh,    ldcum,    ktype,   klab,  zlrain, &
+     &     pgeo,     pgeoh,    ldcum,    ktype,   klab,  ws_asc_zlrain, &
      &     pmfu,     pmfub,    kcbot,    ptu,                    &
      &     pqu,      plu,      puu,      pvu,      pmfus,        &
      &     pmfuq,    pmful,    pdmfup)
       is = 0
       jlm = 0
-      do jl = 1,klon
-        loflag(jl) = .false.
-        zprecip(jl) = 0.
-        llo1(jl) = .false.
+      do jl = jst,jen
+        ws_asc_loflag(jl) = .false.
+        ws_asc_zprecip(jl) = 0.
+        ws_asc_llo1(jl) = .false.
         is = is + klab(jl,jk+1)
         if ( klab(jl,jk+1) == 0 ) klab(jl,jk) = 0
         if ( (ldcum(jl) .and. klab(jl,jk+1) == 2) .or.   &
              (ktype(jl) == 3 .and. klab(jl,jk+1) == 1) ) then
-          loflag(jl) = .true.
+          ws_asc_loflag(jl) = .true.
           jlm = jlm + 1
-          jlx(jlm) = jl
+          ws_asc_jlx(jst-1+jlm) = jl   ! list in slots jst.. (one column per GPU thread)
         end if
-        zph(jl) = paph(jl,jk)
+        ws_asc_zph(jl) = paph(jl,jk)
         if ( ktype(jl) == 3 .and. jk == kcbot(jl) ) then
           zmfmax = (paph(jl,jk)-paph(jl,jk-1))*zcons2
           if ( pmfub(jl) > zmfmax ) then
@@ -2005,71 +2463,73 @@
 !*     specify entrainment rates in *cuentr*
 ! -------------------------------------
       ik=jk
-      call cuentrn(klon,klev,ik,kcbot,ldcum,llo3, &
-                  pgeoh,pmfu,zdmfen,zdmfde)
+      call cuentrn(klon, jst, jen,klev,ik,kcbot,ldcum,llo3, &
+                  pgeoh,pmfu,ws_asc_zdmfen,ws_asc_zdmfde)
 !
 !      do adiabatic ascent for entraining/detraining plume
       if(llo3) then
 ! -------------------------------------------------------
 !
-        do jl = 1,klon
-          zqold(jl) = 0.
+        do jl = jst,jen
+          ws_asc_zqold(jl) = 0.
         end do
         do jll = 1 , jlm
-          jl = jlx(jll)
-          zdmfde(jl) = min(zdmfde(jl),0.75*pmfu(jl,jk+1))
+          jl = ws_asc_jlx(jst-1+jll)
+          ws_asc_zdmfde(jl) = min(ws_asc_zdmfde(jl),0.75*pmfu(jl,jk+1))
           if ( jk == kcbot(jl) ) then
-            zoentr(jl) = -1.75e-3*(min(1._kind_phys,pqen(jl,jk)/pqsen(jl,jk)) - &
+            zz_st = -1.75e-3*(min(1._kind_phys,pqen(jl,jk)/pqsen(jl,jk)) - &
                          1.)*(pgeoh(jl,jk)-pgeoh(jl,jk+1))*zrg
-            zoentr(jl) = min(0.4_kind_phys,zoentr(jl))*pmfu(jl,jk+1)
+            zz_st = min(0.4_kind_phys,zz_st)*pmfu(jl,jk+1)
+            ws_asc_zoentr(jl) = zz_st
           end if
           if ( jk < kcbot(jl) ) then
             zmfmax = (paph(jl,jk)-paph(jl,jk-1))*zcons2
             zxs = max(pmfu(jl,jk+1)-zmfmax,0.)
-            wup(jl) = wup(jl) + kup(jl,jk+1)*(pap(jl,jk+1)-pap(jl,jk))
-            zdpmean(jl) = zdpmean(jl) + pap(jl,jk+1) - pap(jl,jk)
-            zdmfen(jl) = zoentr(jl)
+            wup(jl) = wup(jl) + ws_asc_kup(jl,jk+1)*(pap(jl,jk+1)-pap(jl,jk))
+            ws_asc_zdpmean(jl) = ws_asc_zdpmean(jl) + pap(jl,jk+1) - pap(jl,jk)
+            ws_asc_zdmfen(jl) = ws_asc_zoentr(jl)
             if ( ktype(jl) >= 2 ) then
-              zdmfen(jl) = 2.0*zdmfen(jl)
-              zdmfde(jl) = zdmfen(jl)
+              ws_asc_zdmfen(jl) = 2.0*ws_asc_zdmfen(jl)
+              ws_asc_zdmfde(jl) = ws_asc_zdmfen(jl)
             end if
-            zdmfde(jl) = zdmfde(jl) * &
+            ws_asc_zdmfde(jl) = ws_asc_zdmfde(jl) * &
                          (1.6-min(1._kind_phys,pqen(jl,jk)/pqsen(jl,jk)))
-            zmftest = pmfu(jl,jk+1) + zdmfen(jl) - zdmfde(jl)
+            zmftest = pmfu(jl,jk+1) + ws_asc_zdmfen(jl) - ws_asc_zdmfde(jl)
             zchange = max(zmftest-zmfmax,0.)
             zxe = max(zchange-zxs,0.)
-            zdmfen(jl) = zdmfen(jl) - zxe
+            ws_asc_zdmfen(jl) = ws_asc_zdmfen(jl) - zxe
             zchange = zchange - zxe
-            zdmfde(jl) = zdmfde(jl) + zchange
+            ws_asc_zdmfde(jl) = ws_asc_zdmfde(jl) + zchange
           end if
-          pdmfen(jl,jk) = zdmfen(jl) - zdmfde(jl)
-          pmfu(jl,jk) = pmfu(jl,jk+1) + zdmfen(jl) - zdmfde(jl)
-          zqeen = pqenh(jl,jk+1)*zdmfen(jl)
-          zseen = (cpd*ptenh(jl,jk+1)+pgeoh(jl,jk+1))*zdmfen(jl)
-          zscde = (cpd*ptu(jl,jk+1)+pgeoh(jl,jk+1))*zdmfde(jl)
-          zqude = pqu(jl,jk+1)*zdmfde(jl)
-          plude(jl,jk) = plu(jl,jk+1)*zdmfde(jl)
+          ws_asc_pdmfen(jl,jk) = ws_asc_zdmfen(jl) - ws_asc_zdmfde(jl)
+          pmfu(jl,jk) = pmfu(jl,jk+1) + ws_asc_zdmfen(jl) - ws_asc_zdmfde(jl)
+          zqeen = pqenh(jl,jk+1)*ws_asc_zdmfen(jl)
+          zseen = (cpd*ptenh(jl,jk+1)+pgeoh(jl,jk+1))*ws_asc_zdmfen(jl)
+          zscde = (cpd*ptu(jl,jk+1)+pgeoh(jl,jk+1))*ws_asc_zdmfde(jl)
+          zqude = pqu(jl,jk+1)*ws_asc_zdmfde(jl)
+          plude(jl,jk) = plu(jl,jk+1)*ws_asc_zdmfde(jl)
           zmfusk = pmfus(jl,jk+1) + zseen - zscde
           zmfuqk = pmfuq(jl,jk+1) + zqeen - zqude
           zmfulk = pmful(jl,jk+1) - plude(jl,jk)
           plu(jl,jk) = zmfulk*(1./max(cmfcmin,pmfu(jl,jk)))
           pqu(jl,jk) = zmfuqk*(1./max(cmfcmin,pmfu(jl,jk)))
-          ptu(jl,jk) = (zmfusk * &
+          zz_st = (zmfusk * &
             (1./max(cmfcmin,pmfu(jl,jk)))-pgeoh(jl,jk))*rcpd
-          ptu(jl,jk) = max(100._kind_phys,ptu(jl,jk))
-          ptu(jl,jk) = min(400._kind_phys,ptu(jl,jk))
-          zqold(jl) = pqu(jl,jk)
-          zlrain(jl,jk) = zlrain(jl,jk+1)*(pmfu(jl,jk+1)-zdmfde(jl)) * &
+          zz_st = max(100._kind_phys,zz_st)
+          zz_st = min(400._kind_phys,zz_st)
+          ptu(jl,jk) = zz_st
+          ws_asc_zqold(jl) = pqu(jl,jk)
+          ws_asc_zlrain(jl,jk) = ws_asc_zlrain(jl,jk+1)*(pmfu(jl,jk+1)-ws_asc_zdmfde(jl)) * &
                           (1./max(cmfcmin,pmfu(jl,jk)))
-          zluold(jl) = plu(jl,jk)
+          ws_asc_zluold(jl) = plu(jl,jk)
         end do
 ! reset to environmental values if below departure level
-        do jl = 1,klon
+        do jl = jst,jen
           if ( jk > kdpl(jl) ) then
             ptu(jl,jk) = ptenh(jl,jk)
             pqu(jl,jk) = pqenh(jl,jk)
             plu(jl,jk) = 0.
-            zluold(jl) = plu(jl,jk)
+            ws_asc_zluold(jl) = plu(jl,jk)
           end if
         end do
 !*             do corrections for moist ascent
@@ -2079,12 +2539,12 @@
       icall=1
 !
       if ( jlm > 0 ) then
-        call cuadjtqn(klon,klev,ik,zph,ptu,pqu,loflag,icall)
+        call cuadjtqn(klon, jst, jen,klev,ik,ws_asc_zph,ptu,pqu,ws_asc_loflag,icall)
       end if
 ! compute the upfraft speed in cloud layer
         do jll = 1 , jlm
-          jl = jlx(jll)
-          if ( pqu(jl,jk) /= zqold(jl) ) then
+          jl = ws_asc_jlx(jst-1+jll)
+          if ( pqu(jl,jk) /= ws_asc_zqold(jl) ) then
             plglac(jl,jk) = plu(jl,jk) * &
                            ((1.-foealfa(ptu(jl,jk)))- &
                             (1.-foealfa(ptu(jl,jk+1))))
@@ -2092,20 +2552,20 @@
           end if
         end do
         do jll = 1 , jlm
-          jl = jlx(jll)
-          if ( pqu(jl,jk) /= zqold(jl) ) then
+          jl = ws_asc_jlx(jst-1+jll)
+          if ( pqu(jl,jk) /= ws_asc_zqold(jl) ) then
             klab(jl,jk) = 2
-            plu(jl,jk) = plu(jl,jk) + zqold(jl) - pqu(jl,jk)
+            plu(jl,jk) = plu(jl,jk) + ws_asc_zqold(jl) - pqu(jl,jk)
             zbc = ptu(jl,jk)*(1.+vtmpc1*pqu(jl,jk)-plu(jl,jk+1) - &
-              zlrain(jl,jk+1))
+              ws_asc_zlrain(jl,jk+1))
             zbe = ptenh(jl,jk)*(1.+vtmpc1*pqenh(jl,jk))
-            zbuo(jl,jk) = zbc - zbe
+            ws_asc_zbuo(jl,jk) = zbc - zbe
 ! set flags for the case of midlevel convection
             if ( ktype(jl) == 3 .and. klab(jl,jk+1) == 1 ) then
-              if ( zbuo(jl,jk) > -0.5 ) then
+              if ( ws_asc_zbuo(jl,jk) > -0.5 ) then
                 ldcum(jl) = .true.
                 kctop(jl) = jk
-                kup(jl,jk) = 0.5
+                ws_asc_kup(jl,jk) = 0.5
               else
                 klab(jl,jk) = 0
                 pmfu(jl,jk) = 0.
@@ -2114,72 +2574,73 @@
               end if
             end if
             if ( klab(jl,jk+1) == 2 ) then
-              if ( zbuo(jl,jk) < 0. ) then
+              if ( ws_asc_zbuo(jl,jk) < 0. ) then
                 ptenh(jl,jk) = 0.5*(pten(jl,jk)+pten(jl,jk-1))
                 pqenh(jl,jk) = 0.5*(pqen(jl,jk)+pqen(jl,jk-1))
-                zbuo(jl,jk) = zbc - ptenh(jl,jk)*(1.+vtmpc1*pqenh(jl,jk))
+                ws_asc_zbuo(jl,jk) = zbc - ptenh(jl,jk)*(1.+vtmpc1*pqenh(jl,jk))
               end if
-              zbuoc = (zbuo(jl,jk) / &
-                (ptenh(jl,jk)*(1.+vtmpc1*pqenh(jl,jk)))+zbuo(jl,jk+1) / &
+              zbuoc = (ws_asc_zbuo(jl,jk) / &
+                (ptenh(jl,jk)*(1.+vtmpc1*pqenh(jl,jk)))+ws_asc_zbuo(jl,jk+1) / &
                 (ptenh(jl,jk+1)*(1.+vtmpc1*pqenh(jl,jk+1))))*0.5
               zdkbuo = (pgeoh(jl,jk)-pgeoh(jl,jk+1))*zfacbuo*zbuoc
 ! mixing and "pressure" gradient term in upper troposphere
-              if ( zdmfen(jl) > 0. ) then
-                zdken = min(1._kind_phys,(1.+z_cwdrag)*zdmfen(jl) / &
+              if ( ws_asc_zdmfen(jl) > 0. ) then
+                zdken = min(1._kind_phys,(1.+z_cwdrag)*ws_asc_zdmfen(jl) / &
                         max(cmfcmin,pmfu(jl,jk+1)))
               else
-                zdken = min(1._kind_phys,(1.+z_cwdrag)*zdmfde(jl) / &
+                zdken = min(1._kind_phys,(1.+z_cwdrag)*ws_asc_zdmfde(jl) / &
                         max(cmfcmin,pmfu(jl,jk+1)))
               end if
-              kup(jl,jk) = (kup(jl,jk+1)*(1.-zdken)+zdkbuo) / &
+              ws_asc_kup(jl,jk) = (ws_asc_kup(jl,jk+1)*(1.-zdken)+zdkbuo) / &
                            (1.+zdken)
-              if ( zbuo(jl,jk) < 0. ) then
-                zkedke = kup(jl,jk)/max(1.e-10_kind_phys,kup(jl,jk+1))
+              if ( ws_asc_zbuo(jl,jk) < 0. ) then
+                zkedke = ws_asc_kup(jl,jk)/max(1.e-10_kind_phys,ws_asc_kup(jl,jk+1))
                 zkedke = max(0._kind_phys,min(1._kind_phys,zkedke))
                 zmfun = sqrt(zkedke)*pmfu(jl,jk+1)
-                zdmfde(jl) = max(zdmfde(jl),pmfu(jl,jk+1)-zmfun)
-                plude(jl,jk) = plu(jl,jk+1)*zdmfde(jl)
-                pmfu(jl,jk) = pmfu(jl,jk+1) + zdmfen(jl) - zdmfde(jl)
+                ws_asc_zdmfde(jl) = max(ws_asc_zdmfde(jl),pmfu(jl,jk+1)-zmfun)
+                plude(jl,jk) = plu(jl,jk+1)*ws_asc_zdmfde(jl)
+                pmfu(jl,jk) = pmfu(jl,jk+1) + ws_asc_zdmfen(jl) - ws_asc_zdmfde(jl)
               end if
-              if ( zbuo(jl,jk) > -0.2  ) then
+              if ( ws_asc_zbuo(jl,jk) > -0.2  ) then
                 ikb = kcbot(jl)
-                zoentr(jl) = 1.75e-3*(0.3-(min(1._kind_phys,pqen(jl,jk-1) /    &
+                zz_st = 1.75e-3*(0.3-(min(1._kind_phys,pqen(jl,jk-1) /    &
                   pqsen(jl,jk-1))-1.))*(pgeoh(jl,jk-1)-pgeoh(jl,jk)) * &
                   zrg*min(1._kind_phys,pqsen(jl,jk)/pqsen(jl,ikb))**3
-                zoentr(jl) = min(0.4_kind_phys,zoentr(jl))*pmfu(jl,jk)
+                zz_st = min(0.4_kind_phys,zz_st)*pmfu(jl,jk)
+                ws_asc_zoentr(jl) = zz_st
               else
-                zoentr(jl) = 0.
+                ws_asc_zoentr(jl) = 0.
               end if
 ! erase values if below departure level
               if ( jk > kdpl(jl) ) then
                 pmfu(jl,jk) = pmfu(jl,jk+1)
-                kup(jl,jk) = 0.5
+                ws_asc_kup(jl,jk) = 0.5
               end if
-              if ( kup(jl,jk) > 0. .and. pmfu(jl,jk) > 0. ) then
+              if ( ws_asc_kup(jl,jk) > 0. .and. pmfu(jl,jk) > 0. ) then
                 kctop(jl) = jk
-                llo1(jl) = .true.
+                ws_asc_llo1(jl) = .true.
               else
                 klab(jl,jk) = 0
                 pmfu(jl,jk) = 0.
-                kup(jl,jk) = 0.
-                zdmfde(jl) = pmfu(jl,jk+1)
-                plude(jl,jk) = plu(jl,jk+1)*zdmfde(jl)
+                ws_asc_kup(jl,jk) = 0.
+                ws_asc_zdmfde(jl) = pmfu(jl,jk+1)
+                plude(jl,jk) = plu(jl,jk+1)*ws_asc_zdmfde(jl)
               end if
 ! save detrainment rates for updraught
-              if ( pmfu(jl,jk+1) > 0. ) pmfude_rate(jl,jk) = zdmfde(jl)
+              if ( pmfu(jl,jk+1) > 0. ) pmfude_rate(jl,jk) = ws_asc_zdmfde(jl)
             end if
-          else if ( ktype(jl) == 2 .and. pqu(jl,jk) == zqold(jl) ) then
+          else if ( ktype(jl) == 2 .and. pqu(jl,jk) == ws_asc_zqold(jl) ) then
             klab(jl,jk) = 0
             pmfu(jl,jk) = 0.
-            kup(jl,jk) = 0.
-            zdmfde(jl) = pmfu(jl,jk+1)
-            plude(jl,jk) = plu(jl,jk+1)*zdmfde(jl)
-            pmfude_rate(jl,jk) = zdmfde(jl)
+            ws_asc_kup(jl,jk) = 0.
+            ws_asc_zdmfde(jl) = pmfu(jl,jk+1)
+            plude(jl,jk) = plu(jl,jk+1)*ws_asc_zdmfde(jl)
+            pmfude_rate(jl,jk) = ws_asc_zdmfde(jl)
           end if
         end do
 
-        do jl = 1,klon
-          if ( llo1(jl) ) then
+        do jl = jst,jen
+          if ( ws_asc_llo1(jl) ) then
 ! conversions only proceeds if plu is greater than a threshold liquid water
 ! content of 0.3 g/kg over water and 0.5 g/kg over land to prevent precipitation
 ! generation from small water contents.
@@ -2190,7 +2651,7 @@
             end if
             ikb=kcbot(jl)
             if ( plu(jl,jk) > zdshrd )then
-              zwu = min(15.0_kind_phys,sqrt(2.*max(0.1_kind_phys,kup(jl,jk+1))))
+              zwu = min(15.0_kind_phys,sqrt(2.*max(0.1_kind_phys,ws_asc_kup(jl,jk+1))))
               zprcon = zprcdgw/(0.75*zwu)
 ! PARAMETERS FOR BERGERON-FINDEISEN PROCESS (T < -5C)
               zdt = min(rtber-rtice,max(rtber-ptu(jl,jk),0.))
@@ -2198,7 +2659,7 @@
               zzco = zprcon*zcbf
               zlcrit = zdshrd/zcbf
               zdfi = pgeoh(jl,jk) - pgeoh(jl,jk+1)
-              zc = (plu(jl,jk)-zluold(jl))
+              zc = (plu(jl,jk)-ws_asc_zluold(jl))
               zarg = (plu(jl,jk)/zlcrit)**2
               if ( zarg < 25.0 ) then
                 zd = zzco*(1.-exp(-zarg))*zdfi
@@ -2206,36 +2667,36 @@
                 zd = zzco*zdfi
               end if
               zint = exp(-zd)
-              zlnew = zluold(jl)*zint + zc/zd*(1.-zint)
+              zlnew = ws_asc_zluold(jl)*zint + zc/zd*(1.-zint)
               zlnew = max(0._kind_phys,min(plu(jl,jk),zlnew))
               zlnew = min(z_cldmax,zlnew)
-              zprecip(jl) = max(0._kind_phys,zluold(jl)+zc-zlnew)
-              pdmfup(jl,jk) = zprecip(jl)*pmfu(jl,jk)
-              zlrain(jl,jk) = zlrain(jl,jk) + zprecip(jl)
+              ws_asc_zprecip(jl) = max(0._kind_phys,ws_asc_zluold(jl)+zc-zlnew)
+              pdmfup(jl,jk) = ws_asc_zprecip(jl)*pmfu(jl,jk)
+              ws_asc_zlrain(jl,jk) = ws_asc_zlrain(jl,jk) + ws_asc_zprecip(jl)
               plu(jl,jk) = zlnew
             end if
           end if
         end do
-        do jl = 1, klon
-          if ( llo1(jl) ) then
-            if ( zlrain(jl,jk) > 0. ) then
-              zvw = 21.18*zlrain(jl,jk)**0.2
+        do jl = jst, jen
+          if ( ws_asc_llo1(jl) ) then
+            if ( ws_asc_zlrain(jl,jk) > 0. ) then
+              zvw = 21.18*ws_asc_zlrain(jl,jk)**0.2
               zvi = z_cwifrac*zvw
               zalfaw = foealfa(ptu(jl,jk))
               zvv = zalfaw*zvw + (1.-zalfaw)*zvi
-              zrold = zlrain(jl,jk) - zprecip(jl)
-              zc = zprecip(jl)
-              zwu = min(15.0_kind_phys,sqrt(2.*max(0.1_kind_phys,kup(jl,jk))))
+              zrold = ws_asc_zlrain(jl,jk) - ws_asc_zprecip(jl)
+              zc = ws_asc_zprecip(jl)
+              zwu = min(15.0_kind_phys,sqrt(2.*max(0.1_kind_phys,ws_asc_kup(jl,jk))))
               zd = zvv/zwu
               zint = exp(-zd)
               zrnew = zrold*zint + zc/zd*(1.-zint)
-              zrnew = max(0._kind_phys,min(zlrain(jl,jk),zrnew))
-              zlrain(jl,jk) = zrnew
+              zrnew = max(0._kind_phys,min(ws_asc_zlrain(jl,jk),zrnew))
+              ws_asc_zlrain(jl,jk) = zrnew
             end if
           end if
         end do
         do jll = 1 , jlm
-          jl = jlx(jll)
+          jl = ws_asc_jlx(jst-1+jll)
           pmful(jl,jk) = plu(jl,jk)*pmfu(jl,jk)
           pmfus(jl,jk) = (cpd*ptu(jl,jk)+pgeoh(jl,jk))*pmfu(jl,jk)
           pmfuq(jl,jk) = pqu(jl,jk)*pmfu(jl,jk)
@@ -2245,12 +2706,14 @@
 !----------------------------------------------------------------------
 ! 5.       final calculations
 ! ------------------
-      do jl = 1,klon
+      do jl = jst,jen
        if ( kctop(jl) == -1 ) ldcum(jl) = .false.
         kcbot(jl) = max(kcbot(jl),kctop(jl))
         if ( ldcum(jl) ) then
-          wup(jl) = max(1.e-2_kind_phys,wup(jl)/max(1._kind_phys,zdpmean(jl)))
-          wup(jl) = sqrt(2.*wup(jl))
+          zz_st = wup(jl)
+          zz_st = max(1.e-2_kind_phys,zz_st/max(1._kind_phys,ws_asc_zdpmean(jl)))
+          zz_st = sqrt(2.*zz_st)
+          wup(jl) = zz_st
         end if
       end do
 
@@ -2260,7 +2723,7 @@
 !  level 3 souroutines
 !--------------------------------------------------------
       subroutine cudlfsn   &
-     &    (klon,     klev,                              &
+     &    (klon, jst, jen,     klev,                              &
      &     kcbot,    kctop,    lndj,   ldcum,           &
      &     ptenh,    pqenh,    puen,     pven,          &
      &     pten,     pqsen,    pgeo,                    &
@@ -2269,6 +2732,7 @@
      &     ptd,      pqd,      pud,      pvd,           &
      &     pmfd,     pmfds,    pmfdq,    pdmfdp,        &
      &     kdtop,    lddraf)
+      !$acc routine seq
 
 !          this routine calculates level of free sinking for
 !          cumulus downdrafts and specifies t,q,u and v values
@@ -2356,6 +2820,7 @@
 
 !--- input arguments:
       integer,intent(in):: klon
+      integer,intent(in):: jst,jen   ! column range (gpu-port-mmm-ntiedtke)
       logical,intent(in),dimension(klon):: ldcum
 
       integer,intent(in):: klev
@@ -2379,24 +2844,20 @@
       real(kind=kind_phys),intent(out),dimension(klon,klev):: ptd,pqd,pmfd,pmfds,pmfdq,pdmfdp
 
 !--- local variables and arrays:
-      logical,dimension(klon):: llo2
       integer:: jl,jk
       integer:: is,ik,icall,ike
-      integer,dimension(klon):: ikhsmin
 
       real(kind=kind_phys):: zhsk,zttest,zqtest,zbuo,zmftop
-      real(kind=kind_phys),dimension(klon):: zcond,zph,zhsmin
-      real(kind=kind_phys),dimension(klon,klev):: ztenwb,zqenwb
 
 !----------------------------------------------------------------------
 
 !     1.           set default values for downdrafts
 !                  ---------------------------------
-      do jl=1,klon
+      do jl=jst,jen
         lddraf(jl)=.false.
         kdtop(jl)=klev+1
-        ikhsmin(jl)=klev+1
-        zhsmin(jl)=1.e8
+        ws_dlf_ikhsmin(jl)=klev+1
+        ws_dlf_zhsmin(jl)=1.e8
       enddo
 !----------------------------------------------------------------------
 
@@ -2420,12 +2881,12 @@
 !                  evaporation of rain and cloud water)
 !                  ----------------------------------------------------
       do jk=3,klev-2
-         do jl=1,klon
+         do jl=jst,jen
            zhsk=cpd*pten(jl,jk)+pgeo(jl,jk) +  &
      &         foelhm(pten(jl,jk))*pqsen(jl,jk)
-           if(zhsk .lt. zhsmin(jl)) then
-              zhsmin(jl) = zhsk
-              ikhsmin(jl)= jk
+           if(zhsk .lt. ws_dlf_zhsmin(jl)) then
+              ws_dlf_zhsmin(jl) = zhsk
+              ws_dlf_ikhsmin(jl)= jk
            end if
          end do
       end do
@@ -2438,13 +2899,13 @@
 !                  for environmental air in *cuadjtq*
 !                  -------------------------------------------
         is=0
-        do jl=1,klon
-          ztenwb(jl,jk)=ptenh(jl,jk)
-          zqenwb(jl,jk)=pqenh(jl,jk)
-          zph(jl)=paph(jl,jk)
-          llo2(jl)=ldcum(jl).and.prfl(jl).gt.0..and..not.lddraf(jl).and.   &
-     &     (jk.lt.kcbot(jl).and.jk.gt.kctop(jl)).and. jk.ge.ikhsmin(jl)
-          if(llo2(jl))then
+        do jl=jst,jen
+          ws_dlf_ztenwb(jl,jk)=ptenh(jl,jk)
+          ws_dlf_zqenwb(jl,jk)=pqenh(jl,jk)
+          ws_dlf_zph(jl)=paph(jl,jk)
+          ws_dlf_llo2(jl)=ldcum(jl).and.prfl(jl).gt.0..and..not.lddraf(jl).and.   &
+     &     (jk.lt.kcbot(jl).and.jk.gt.kctop(jl)).and. jk.ge.ws_dlf_ikhsmin(jl)
+          if(ws_dlf_llo2(jl))then
             is=is+1
           endif
         enddo
@@ -2453,21 +2914,21 @@
         ik=jk
         icall=2
         call cuadjtqn                                           &
-     &   ( klon, klev, ik, zph, ztenwb, zqenwb, llo2, icall)
+     &   ( klon, jst, jen, klev, ik, ws_dlf_zph, ws_dlf_ztenwb, ws_dlf_zqenwb, ws_dlf_llo2, icall)
 
 !     2.2          do mixing of cumulus and environmental air
 !                  and check for negative buoyancy.
 !                  then set values for downdraft at lfs.
 !                  ----------------------------------------
-        do jl=1,klon
-          if(llo2(jl)) then
-            zttest=0.5*(ptu(jl,jk)+ztenwb(jl,jk))
-            zqtest=0.5*(pqu(jl,jk)+zqenwb(jl,jk))
+        do jl=jst,jen
+          if(ws_dlf_llo2(jl)) then
+            zttest=0.5*(ptu(jl,jk)+ws_dlf_ztenwb(jl,jk))
+            zqtest=0.5*(pqu(jl,jk)+ws_dlf_zqenwb(jl,jk))
             zbuo=zttest*(1.+vtmpc1  *zqtest)-                    &
      &       ptenh(jl,jk)*(1.+vtmpc1  *pqenh(jl,jk))
-            zcond(jl)=pqenh(jl,jk)-zqenwb(jl,jk)
+            ws_dlf_zcond(jl)=pqenh(jl,jk)-ws_dlf_zqenwb(jl,jk)
             zmftop=-cmfdeps*pmfub(jl)
-            if(zbuo.lt.0..and.prfl(jl).gt.10.*zmftop*zcond(jl)) then
+            if(zbuo.lt.0..and.prfl(jl).gt.10.*zmftop*ws_dlf_zcond(jl)) then
               kdtop(jl)=jk
               lddraf(jl)=.true.
               ptd(jl,jk)=zttest
@@ -2475,7 +2936,7 @@
               pmfd(jl,jk)=zmftop
               pmfds(jl,jk)=pmfd(jl,jk)*(cpd*ptd(jl,jk)+pgeoh(jl,jk))
               pmfdq(jl,jk)=pmfd(jl,jk)*pqd(jl,jk)
-              pdmfdp(jl,jk-1)=-0.5*pmfd(jl,jk)*zcond(jl)
+              pdmfdp(jl,jk-1)=-0.5*pmfd(jl,jk)*ws_dlf_zcond(jl)
               prfl(jl)=prfl(jl)+pdmfdp(jl,jk-1)
             endif
           endif
@@ -2493,11 +2954,12 @@
 !       subroutine cuddrafn
 !**********************************************
        subroutine cuddrafn                               &
-     &   ( klon,     klev,    lddraf                     &
+     &   ( klon, jst, jen,     klev,    lddraf                     &
      &   , ptenh,    pqenh,    puen,     pven            &
      &   , pgeo,     pgeoh,    paph,     prfl            &
      &   , ptd,      pqd,      pud,      pvd,      pmfu  &
      &   , pmfd,     pmfds,    pmfdq,    pdmfdp,   pmfdde_rate )
+      !$acc routine seq
 
 !          this routine calculates cumulus downdraft descent
 
@@ -2566,7 +3028,9 @@
       implicit none
 
 !--- input arguments:
+      real(kind=kind_phys):: zz_st   ! one store per element (nvfortran device dropped-store bug)
       integer,intent(in)::klon
+      integer,intent(in):: jst,jen   ! column range (gpu-port-mmm-ntiedtke)
       logical,intent(in),dimension(klon):: lddraf
 
       integer,intent(in)::klev
@@ -2585,15 +3049,12 @@
 
 !--- local variables and arrays:
       logical:: llo1
-      logical,dimension(klon):: llo2
 
       integer::  jl,jk
       integer::  is,ik,icall,ike
-      integer,dimension(klon):: itopde
 
       real(kind=kind_phys):: zentr,zdz,zzentr,zseen,zqeen,zsdde,zqdde,zdmfdp
       real(kind=kind_phys):: zmfdsk,zmfdqk,zbuo,zrain,zbuoyz,zmfduk,zmfdvk
-      real(kind=kind_phys),dimension(klon):: zdmfen,zdmfde,zcond,zoentr,zbuoy,zph
 
 !----------------------------------------------------------------------
 !     1.           calculate moist descent for cumulus downdraft by
@@ -2606,102 +3067,105 @@
 !                     (c) checking for negative buoyancy and
 !                         specifying final t,q,u,v and downward fluxes
 !                    -------------------------------------------------
-      do jl=1,klon
-        zoentr(jl)=0.
-        zbuoy(jl)=0.
-        zdmfen(jl)=0.
-        zdmfde(jl)=0.
+      do jl=jst,jen
+        ws_ddr_zoentr(jl)=0.
+        ws_ddr_zbuoy(jl)=0.
+        ws_ddr_zdmfen(jl)=0.
+        ws_ddr_zdmfde(jl)=0.
       enddo
 
       do jk=klev,1,-1
-       do jl=1,klon
+       do jl=jst,jen
          pmfdde_rate(jl,jk) = 0.
-         if((paph(jl,klev+1)-paph(jl,jk)).lt. 60.e2) itopde(jl) = jk
+         if((paph(jl,klev+1)-paph(jl,jk)).lt. 60.e2) ws_ddr_itopde(jl) = jk
        end do
       end do
 
       do jk=3,klev
         is=0
-        do jl=1,klon
-          zph(jl)=paph(jl,jk)
-          llo2(jl)=lddraf(jl).and.pmfd(jl,jk-1).lt.0.
-          if(llo2(jl)) then
+        do jl=jst,jen
+          ws_ddr_zph(jl)=paph(jl,jk)
+          ws_ddr_llo2(jl)=lddraf(jl).and.pmfd(jl,jk-1).lt.0.
+          if(ws_ddr_llo2(jl)) then
             is=is+1
           endif
         enddo
         if(is.eq.0) cycle
 
-        do jl=1,klon
-          if(llo2(jl)) then
+        do jl=jst,jen
+          if(ws_ddr_llo2(jl)) then
             zentr = entrdd*pmfd(jl,jk-1)*(pgeoh(jl,jk-1)-pgeoh(jl,jk))*zrg
-            zdmfen(jl)=zentr
-            zdmfde(jl)=zentr
+            ws_ddr_zdmfen(jl)=zentr
+            ws_ddr_zdmfde(jl)=zentr
           endif
         enddo
  
-        do jl=1,klon
-          if(llo2(jl)) then
-          if(jk.gt.itopde(jl)) then
-            zdmfen(jl)=0.
-            zdmfde(jl)=pmfd(jl,itopde(jl))*                    &
+        do jl=jst,jen
+          if(ws_ddr_llo2(jl)) then
+          if(jk.gt.ws_ddr_itopde(jl)) then
+            ws_ddr_zdmfen(jl)=0.
+            ws_ddr_zdmfde(jl)=pmfd(jl,ws_ddr_itopde(jl))*                    &
      &       (paph(jl,jk)-paph(jl,jk-1))/                  &
-     &       (paph(jl,klev+1)-paph(jl,itopde(jl)))
+     &       (paph(jl,klev+1)-paph(jl,ws_ddr_itopde(jl)))
           endif
           endif
         enddo
 
-        do jl=1,klon
-          if(llo2(jl)) then
-          if(jk.le.itopde(jl)) then
+        do jl=jst,jen
+          if(ws_ddr_llo2(jl)) then
+          if(jk.le.ws_ddr_itopde(jl)) then
             zdz=-(pgeoh(jl,jk-1)-pgeoh(jl,jk))*zrg
-            zzentr=zoentr(jl)*zdz*pmfd(jl,jk-1)
-            zdmfen(jl)=zdmfen(jl)+zzentr
-            zdmfen(jl)=max(zdmfen(jl),0.3*pmfd(jl,jk-1))
-            zdmfen(jl)=max(zdmfen(jl),-0.75*pmfu(jl,jk)-   &
-   &         (pmfd(jl,jk-1)-zdmfde(jl)))
-            zdmfen(jl)=min(zdmfen(jl),0.)
+            zzentr=ws_ddr_zoentr(jl)*zdz*pmfd(jl,jk-1)
+            zz_st=ws_ddr_zdmfen(jl)
+            zz_st=zz_st+zzentr
+            zz_st=max(zz_st,0.3*pmfd(jl,jk-1))
+            zz_st=max(zz_st,-0.75*pmfu(jl,jk)-   &
+   &         (pmfd(jl,jk-1)-ws_ddr_zdmfde(jl)))
+            zz_st=min(zz_st,0.)
+            ws_ddr_zdmfen(jl) = zz_st
           endif
           endif
         enddo
 
-        do jl=1,klon
-          if(llo2(jl)) then
-            pmfd(jl,jk)=pmfd(jl,jk-1)+zdmfen(jl)-zdmfde(jl)
-            zseen=(cpd*ptenh(jl,jk-1)+pgeoh(jl,jk-1))*zdmfen(jl)
-            zqeen=pqenh(jl,jk-1)*zdmfen(jl)
-            zsdde=(cpd*ptd(jl,jk-1)+pgeoh(jl,jk-1))*zdmfde(jl)
-            zqdde=pqd(jl,jk-1)*zdmfde(jl)
+        do jl=jst,jen
+          if(ws_ddr_llo2(jl)) then
+            pmfd(jl,jk)=pmfd(jl,jk-1)+ws_ddr_zdmfen(jl)-ws_ddr_zdmfde(jl)
+            zseen=(cpd*ptenh(jl,jk-1)+pgeoh(jl,jk-1))*ws_ddr_zdmfen(jl)
+            zqeen=pqenh(jl,jk-1)*ws_ddr_zdmfen(jl)
+            zsdde=(cpd*ptd(jl,jk-1)+pgeoh(jl,jk-1))*ws_ddr_zdmfde(jl)
+            zqdde=pqd(jl,jk-1)*ws_ddr_zdmfde(jl)
             zmfdsk=pmfds(jl,jk-1)+zseen-zsdde
             zmfdqk=pmfdq(jl,jk-1)+zqeen-zqdde
             pqd(jl,jk)=zmfdqk*(1./min(-cmfcmin,pmfd(jl,jk)))
-            ptd(jl,jk)=(zmfdsk*(1./min(-cmfcmin,pmfd(jl,jk)))-&
+            zz_st=(zmfdsk*(1./min(-cmfcmin,pmfd(jl,jk)))-&
      &                  pgeoh(jl,jk))*rcpd
-            ptd(jl,jk)=min(400._kind_phys,ptd(jl,jk))
-            ptd(jl,jk)=max(100._kind_phys,ptd(jl,jk))
-            zcond(jl)=pqd(jl,jk)
+            zz_st=min(400._kind_phys,zz_st)
+            zz_st=max(100._kind_phys,zz_st)
+            ptd(jl,jk) = zz_st
+            ws_ddr_zcond(jl)=pqd(jl,jk)
           endif
         enddo
 
         ik=jk
         icall=2
-        call cuadjtqn(klon, klev, ik, zph, ptd, pqd, llo2, icall )
+        call cuadjtqn(klon, jst, jen, klev, ik, ws_ddr_zph, ptd, pqd, ws_ddr_llo2, icall )
                                                                           
-        do jl=1,klon
-          if(llo2(jl)) then
-            zcond(jl)=zcond(jl)-pqd(jl,jk)
+        do jl=jst,jen
+          if(ws_ddr_llo2(jl)) then
+            ws_ddr_zcond(jl)=ws_ddr_zcond(jl)-pqd(jl,jk)
             zbuo=ptd(jl,jk)*(1.+vtmpc1  *pqd(jl,jk))-          &
      &      ptenh(jl,jk)*(1.+vtmpc1  *pqenh(jl,jk))
             if(prfl(jl).gt.0..and.pmfu(jl,jk).gt.0.) then
               zrain=prfl(jl)/pmfu(jl,jk)
               zbuo=zbuo-ptd(jl,jk)*zrain
             endif
-            if(zbuo.ge.0 .or. prfl(jl).le.(pmfd(jl,jk)*zcond(jl))) then
+            if(zbuo.ge.0 .or. prfl(jl).le.(pmfd(jl,jk)*ws_ddr_zcond(jl))) then
               pmfd(jl,jk)=0.
               zbuo=0.
             endif
             pmfds(jl,jk)=(cpd*ptd(jl,jk)+pgeoh(jl,jk))*pmfd(jl,jk)
             pmfdq(jl,jk)=pqd(jl,jk)*pmfd(jl,jk)
-            zdmfdp=-pmfd(jl,jk)*zcond(jl)
+            zdmfdp=-pmfd(jl,jk)*ws_ddr_zcond(jl)
             pdmfdp(jl,jk-1)=zdmfdp
             prfl(jl)=prfl(jl)+zdmfdp
 
@@ -2709,9 +3173,9 @@
             zbuoyz=zbuo/ptenh(jl,jk)
             zbuoyz=min(zbuoyz,0.0)
             zdz=-(pgeo(jl,jk-1)-pgeo(jl,jk))
-            zbuoy(jl)=zbuoy(jl)+zbuoyz*zdz
-            zoentr(jl)=g*zbuoyz*0.5/(1.+zbuoy(jl))
-            pmfdde_rate(jl,jk) = -zdmfde(jl)
+            ws_ddr_zbuoy(jl)=ws_ddr_zbuoy(jl)+zbuoyz*zdz
+            ws_ddr_zoentr(jl)=g*zbuoyz*0.5/(1.+ws_ddr_zbuoy(jl))
+            pmfdde_rate(jl,jk) = -ws_ddr_zdmfde(jl)
           endif
         enddo
 
@@ -2723,7 +3187,7 @@
 !  level 3 souroutines  
 !--------------------------------------------------------
        subroutine cuflxn &
-     &  (  klon,     klev,     ztmst &                                                             
+     &  (  klon, jst, jen,     klev,     ztmst &                                                             
      &  ,  pten,     pqen,     pqsen,    ptenh,    pqenh &
      &  ,  paph,     pap,      pgeoh,    lndj,   ldcum   &
      &  ,  kcbot,    kctop,    kdtop,    ktopm2          &
@@ -2732,6 +3196,7 @@
      &  ,  pmfuq,    pmfdq,    pmful,    plude           &
      &  ,  pdmfup,   pdmfdp,   pdpmel,   plglac          &
      &  ,  prain,    pmfdde_rate, pmflxr, pmflxs )                                         
+      !$acc routine seq
                                                                                
 !          m.tiedtke         e.c.m.w.f.     7/86 modif. 12/89                  
                                                                                
@@ -2811,6 +3276,7 @@
 
 !--- input arguments:
       integer,intent(in):: klon
+      integer,intent(in):: jst,jen   ! column range (gpu-port-mmm-ntiedtke)
       logical,intent(in),dimension(klon):: ldcum
 
       integer,intent(in):: klev
@@ -2844,12 +3310,10 @@
 
       integer:: jl,jk
       integer:: is,ik,icall,ike,ikb
-      integer,dimension(klon):: idbas
 
       real(kind=kind_phys):: ztaumel,zcons1a,zcons1,zcons2,zcucov,zcpecons
       real(kind=kind_phys):: zalfaw,zrfl,zdrfl1,zrnew,zrmin,zrfln,zdrfl,zdenom
       real(kind=kind_phys):: zpdr,zpds,zzp,zfac,zsnmlt
-      real(kind=kind_phys),dimension(klon):: rhevap
 
 !--------------------------------------------------------------------          
 !*             specify constants  
@@ -2862,22 +3326,22 @@
 
 !*    1.0          determine final convective fluxes                           
 !                  ---------------------------------                           
-      do jl=1,klon
+      do jl=jst,jen
         prain(jl)=0.
         if(.not.ldcum(jl).or.kdtop(jl).lt.kctop(jl)) lddraf(jl)=.false.
         if(.not.ldcum(jl)) ktype(jl)=0
-        idbas(jl) = klev
+        ws_flx_idbas(jl) = klev
         if(lndj(jl) .eq. 1) then
-          rhevap(jl) = 0.7
+          ws_flx_rhevap(jl) = 0.7
         else
-          rhevap(jl) = 0.9
+          ws_flx_rhevap(jl) = 0.9
         end if
       enddo
 
       ktopm2= 2
       do jk=ktopm2,klev
         ikb = min(jk+1,klev)
-        do jl=1,klon
+        do jl=jst,jen
           pmflxr(jl,jk) = 0.
           pmflxs(jl,jk) = 0.
           pdpmel(jl,jk) = 0.
@@ -2899,7 +3363,7 @@
             end if
             if ( llddraf .and. pmfd(jl,jk) < 0. .and. &
                abs(pmfd(jl,ikb)) < 1.e-20 ) then
-               idbas(jl) = jk
+               ws_flx_idbas(jl) = jk
             end if
           else
             pmfu(jl,jk)=0.
@@ -2917,11 +3381,11 @@
         enddo
       enddo
 
-      do jl=1,klon
+      do jl=jst,jen
         pmflxr(jl,klev+1) = 0.
         pmflxs(jl,klev+1) = 0.
       end do
-      do jl=1,klon
+      do jl=jst,jen
         if(ldcum(jl)) then
           ikb=kcbot(jl)
           ik=ikb+1
@@ -2939,7 +3403,7 @@
       enddo
 
       do jk=ktopm2,klev
-        do jl=1,klon
+        do jl=jst,jen
           if(ldcum(jl).and.jk.gt.kcbot(jl)+1) then
             ikb=kcbot(jl)+1
             zzp=((paph(jl,klev+1)-paph(jl,jk))/                &
@@ -2952,7 +3416,7 @@
             pmfuq(jl,jk)=pmfuq(jl,ikb)*zzp
             pmful(jl,jk)=0.
           endif
-          ik = idbas(jl)
+          ik = ws_flx_idbas(jl)
           llddraf = lddraf(jl) .and. jk > ik .and. ik < klev
           if ( llddraf .and. ik == kcbot(jl)+1 ) then
            zzp = ((paph(jl,klev+1)-paph(jl,jk))/(paph(jl,klev+1)-paph(jl,ik)))
@@ -2972,7 +3436,7 @@
 !                   -------------------------------                            
 
         do jk=ktopm2,klev
-        do jl=1,klon
+        do jl=jst,jen
           if(ldcum(jl) .and. jk >=kctop(jl)-1 ) then
             prain(jl)=prain(jl)+pdmfup(jl,jk)
             if(pmflxs(jl,jk).gt.0..and.pten(jl,jk).gt.tmelt) then
@@ -3010,7 +3474,7 @@
         enddo
       enddo
       do jk=ktopm2,klev
-        do jl=1,klon
+        do jl=jst,jen
           if(ldcum(jl).and.jk.ge.kcbot(jl)) then
             zrfl=pmflxr(jl,jk)+pmflxs(jl,jk)
             if(zrfl.gt.1.e-20) then
@@ -3019,7 +3483,7 @@
      &         zrfl/zcucov)**0.5777*                                   &
      &         (paph(jl,jk+1)-paph(jl,jk))
               zrnew=zrfl-zdrfl1
-              zrmin=zrfl-zcucov*max(0._kind_phys,rhevap(jl)*pqsen(jl,jk) &
+              zrmin=zrfl-zcucov*max(0._kind_phys,ws_flx_rhevap(jl)*pqsen(jl,jk) &
      &              -pqen(jl,jk)) *zcons2*(paph(jl,jk+1)-paph(jl,jk))
               zrnew=max(zrnew,zrmin)
               zrfln=max(zrnew,0.)
@@ -3061,14 +3525,16 @@
 !---------------------------------------------------------
 !  level 3 subroutines  
 !--------------------------------------------------------
-     subroutine cudtdqn(klon,klev,ktopm2,kctop,kdtop,ldcum,          &
+     subroutine cudtdqn(klon, jst, jen,klev,ktopm2,kctop,kdtop,ldcum,          &
                      lddraf,ztmst,paph,pgeoh,pgeo,pten,ptenh,pqen,   &
                      pqenh,pqsen,plglac,plude,pmfu,pmfd,pmfus,pmfds, &
                      pmfuq,pmfdq,pmful,pdmfup,pdmfdp,pdpmel,ptent,ptenq,pcte)
+      !$acc routine seq
     implicit none
 
 !--- input arguments:
     integer,intent(in):: klon
+    integer,intent(in):: jst,jen   ! column range (gpu-port-mmm-ntiedtke)
     logical,intent(in),dimension(klon):: ldcum,lddraf
 
     integer,intent(in):: klev,ktopm2
@@ -3090,14 +3556,13 @@
 !--- local variables and arrays:
     integer::  jk ,ik ,jl
     real(kind=kind_phys):: zalv ,zzp
-    real(kind=kind_phys),dimension(klon,klev):: zdtdt,zdqdt,zdp
 
     !*    1.0          SETUP AND INITIALIZATIONS
     ! -------------------------
     do jk = 1 , klev
-      do jl = 1, klon
+      do jl = jst, jen
         if ( ldcum(jl) ) then
-          zdp(jl,jk) = g/(paph(jl,jk+1)-paph(jl,jk))
+          ws_dtq_zdp(jl,jk) = g/(paph(jl,jk+1)-paph(jl,jk))
         end if
       end do
     end do
@@ -3106,26 +3571,26 @@
     ! ------------------
     do jk = ktopm2 , klev
       if ( jk < klev ) then
-        do jl = 1,klon
+        do jl = jst,jen
           if ( ldcum(jl) ) then
             zalv = foelhm(pten(jl,jk))
-            zdtdt(jl,jk) = zdp(jl,jk)*rcpd * &
+            ws_dtq_zdtdt(jl,jk) = ws_dtq_zdp(jl,jk)*rcpd * &
               (pmfus(jl,jk+1)-pmfus(jl,jk)+pmfds(jl,jk+1) - &
                pmfds(jl,jk)+alf*plglac(jl,jk)-alf*pdpmel(jl,jk) - &
                zalv*(pmful(jl,jk+1)-pmful(jl,jk)-plude(jl,jk)-pdmfup(jl,jk)-pdmfdp(jl,jk)))
-            zdqdt(jl,jk) = zdp(jl,jk)*(pmfuq(jl,jk+1) - &
+            ws_dtq_zdqdt(jl,jk) = ws_dtq_zdp(jl,jk)*(pmfuq(jl,jk+1) - &
               pmfuq(jl,jk)+pmfdq(jl,jk+1)-pmfdq(jl,jk)+pmful(jl,jk+1) - &
               pmful(jl,jk)-plude(jl,jk)-pdmfup(jl,jk)-pdmfdp(jl,jk))
           end if
         end do
       else
-        do jl = 1,klon
+        do jl = jst,jen
           if ( ldcum(jl) ) then
             zalv = foelhm(pten(jl,jk))
-            zdtdt(jl,jk) = -zdp(jl,jk)*rcpd * &
+            ws_dtq_zdtdt(jl,jk) = -ws_dtq_zdp(jl,jk)*rcpd * &
               (pmfus(jl,jk)+pmfds(jl,jk)+alf*pdpmel(jl,jk) - &
                zalv*(pmful(jl,jk)+pdmfup(jl,jk)+pdmfdp(jl,jk)+plude(jl,jk)))
-            zdqdt(jl,jk) = -zdp(jl,jk)*(pmfuq(jl,jk) + plude(jl,jk) + &
+            ws_dtq_zdqdt(jl,jk) = -ws_dtq_zdp(jl,jk)*(pmfuq(jl,jk) + plude(jl,jk) + &
               pmfdq(jl,jk)+(pmful(jl,jk)+pdmfup(jl,jk)+pdmfdp(jl,jk)))
           end if
         end do
@@ -3135,11 +3600,11 @@
   !*  3.0          UPDATE TENDENCIES
   !   -----------------
     do jk = ktopm2 , klev
-     do jl = 1, klon
+     do jl = jst, jen
        if ( ldcum(jl) ) then
-         ptent(jl,jk) = ptent(jl,jk) + zdtdt(jl,jk)
-         ptenq(jl,jk) = ptenq(jl,jk) + zdqdt(jl,jk)
-         pcte(jl,jk)  = zdp(jl,jk)*plude(jl,jk)
+         ptent(jl,jk) = ptent(jl,jk) + ws_dtq_zdtdt(jl,jk)
+         ptenq(jl,jk) = ptenq(jl,jk) + ws_dtq_zdqdt(jl,jk)
+         pcte(jl,jk)  = ws_dtq_zdp(jl,jk)*plude(jl,jk)
        end if
      end do
     end do
@@ -3149,13 +3614,15 @@
 !---------------------------------------------------------
 !  level 3 subroutines  
 !--------------------------------------------------------
-    subroutine cududvn(klon,klev,ktopm2,ktype,kcbot,kctop,ldcum,  &
+    subroutine cududvn(klon, jst, jen,klev,ktopm2,ktype,kcbot,kctop,ldcum,  &
                     ztmst,paph,puen,pven,pmfu,pmfd,puu,pud,pvu,pvd,ptenu, &
                     ptenv)
+      !$acc routine seq
     implicit none
 
 !--- input arguments:
     integer,intent(in):: klon
+    integer,intent(in):: jst,jen   ! column range (gpu-port-mmm-ntiedtke)
     logical,intent(in),dimension(klon):: ldcum
     integer,intent(in):: klev,ktopm2
     integer,intent(in),dimension(klon):: ktype,kcbot,kctop
@@ -3172,16 +3639,14 @@
     integer:: ik,ikb,jk,jl
 
     real(kind=kind_phys):: zzp,zdtdt
-    real(kind=kind_Phys),dimension(klon,klev):: zdudt,zdvdt,zdp
-    real(kind=kind_phys),dimension(klon,klev):: zuen,zven,zmfuu,zmfdu,zmfuv,zmfdv
 
 !
     do jk = 1 , klev
-      do jl = 1, klon
+      do jl = jst, jen
         if ( ldcum(jl) ) then
-          zuen(jl,jk) = puen(jl,jk)
-          zven(jl,jk) = pven(jl,jk)
-          zdp(jl,jk) = g/(paph(jl,jk+1)-paph(jl,jk))
+          ws_duv_zuen(jl,jk) = puen(jl,jk)
+          ws_duv_zven(jl,jk) = pven(jl,jk)
+          ws_duv_zdp(jl,jk) = g/(paph(jl,jk+1)-paph(jl,jk))
         end if
       end do
     end do
@@ -3190,26 +3655,26 @@
 ! ----------------------------------------------
     do jk = ktopm2 , klev
       ik = jk - 1
-      do jl = 1,klon
+      do jl = jst,jen
         if ( ldcum(jl) ) then
-          zmfuu(jl,jk) = pmfu(jl,jk)*(puu(jl,jk)-zuen(jl,ik))
-          zmfuv(jl,jk) = pmfu(jl,jk)*(pvu(jl,jk)-zven(jl,ik))
-          zmfdu(jl,jk) = pmfd(jl,jk)*(pud(jl,jk)-zuen(jl,ik))
-          zmfdv(jl,jk) = pmfd(jl,jk)*(pvd(jl,jk)-zven(jl,ik))
+          ws_duv_zmfuu(jl,jk) = pmfu(jl,jk)*(puu(jl,jk)-ws_duv_zuen(jl,ik))
+          ws_duv_zmfuv(jl,jk) = pmfu(jl,jk)*(pvu(jl,jk)-ws_duv_zven(jl,ik))
+          ws_duv_zmfdu(jl,jk) = pmfd(jl,jk)*(pud(jl,jk)-ws_duv_zuen(jl,ik))
+          ws_duv_zmfdv(jl,jk) = pmfd(jl,jk)*(pvd(jl,jk)-ws_duv_zven(jl,ik))
         end if
       end do
     end do
     ! linear fluxes below cloud
       do jk = ktopm2 , klev
-        do jl = 1, klon
+        do jl = jst, jen
           if ( ldcum(jl) .and. jk > kcbot(jl) ) then
             ikb = kcbot(jl)
             zzp = ((paph(jl,klev+1)-paph(jl,jk))/(paph(jl,klev+1)-paph(jl,ikb)))
             if ( ktype(jl) == 3 ) zzp = zzp*zzp
-            zmfuu(jl,jk) = zmfuu(jl,ikb)*zzp
-            zmfuv(jl,jk) = zmfuv(jl,ikb)*zzp
-            zmfdu(jl,jk) = zmfdu(jl,ikb)*zzp
-            zmfdv(jl,jk) = zmfdv(jl,ikb)*zzp
+            ws_duv_zmfuu(jl,jk) = ws_duv_zmfuu(jl,ikb)*zzp
+            ws_duv_zmfuv(jl,jk) = ws_duv_zmfuv(jl,ikb)*zzp
+            ws_duv_zmfdu(jl,jk) = ws_duv_zmfdu(jl,ikb)*zzp
+            ws_duv_zmfdv(jl,jk) = ws_duv_zmfdv(jl,ikb)*zzp
           end if
         end do
       end do
@@ -3219,19 +3684,19 @@
     do jk = ktopm2 , klev
       if ( jk < klev ) then
         ik = jk + 1
-        do jl = 1,klon
+        do jl = jst,jen
           if ( ldcum(jl) ) then
-            zdudt(jl,jk) = zdp(jl,jk) * &
-                          (zmfuu(jl,ik)-zmfuu(jl,jk)+zmfdu(jl,ik)-zmfdu(jl,jk))
-            zdvdt(jl,jk) = zdp(jl,jk) * &
-                          (zmfuv(jl,ik)-zmfuv(jl,jk)+zmfdv(jl,ik)-zmfdv(jl,jk))
+            ws_duv_zdudt(jl,jk) = ws_duv_zdp(jl,jk) * &
+                          (ws_duv_zmfuu(jl,ik)-ws_duv_zmfuu(jl,jk)+ws_duv_zmfdu(jl,ik)-ws_duv_zmfdu(jl,jk))
+            ws_duv_zdvdt(jl,jk) = ws_duv_zdp(jl,jk) * &
+                          (ws_duv_zmfuv(jl,ik)-ws_duv_zmfuv(jl,jk)+ws_duv_zmfdv(jl,ik)-ws_duv_zmfdv(jl,jk))
           end if
         end do
       else
-        do jl = 1,klon
+        do jl = jst,jen
           if ( ldcum(jl) ) then
-            zdudt(jl,jk) = -zdp(jl,jk)*(zmfuu(jl,jk)+zmfdu(jl,jk))
-            zdvdt(jl,jk) = -zdp(jl,jk)*(zmfuv(jl,jk)+zmfdv(jl,jk))
+            ws_duv_zdudt(jl,jk) = -ws_duv_zdp(jl,jk)*(ws_duv_zmfuu(jl,jk)+ws_duv_zmfdu(jl,jk))
+            ws_duv_zdvdt(jl,jk) = -ws_duv_zdp(jl,jk)*(ws_duv_zmfuv(jl,jk)+ws_duv_zmfdv(jl,jk))
           end if
         end do
       end if
@@ -3240,10 +3705,10 @@
 !*  3.0        UPDATE TENDENCIES
 !   -----------------
     do jk = ktopm2 , klev
-      do jl = 1, klon
+      do jl = jst, jen
         if ( ldcum(jl) ) then
-          ptenu(jl,jk) = ptenu(jl,jk) + zdudt(jl,jk)
-          ptenv(jl,jk) = ptenv(jl,jk) + zdvdt(jl,jk)
+          ptenu(jl,jk) = ptenu(jl,jk) + ws_duv_zdudt(jl,jk)
+          ptenv(jl,jk) = ptenv(jl,jk) + ws_duv_zdvdt(jl,jk)
         end if
       end do
     end do
@@ -3254,7 +3719,8 @@
 !  level 3 subroutines
 !--------------------------------------------------------
       subroutine cuadjtqn &
-     &    (klon, klev, kk, psp, pt, pq, ldflag,  kcall)
+     &    (klon, jst, jen, klev, kk, psp, pt, pq, ldflag,  kcall)
+      !$acc routine seq
 !          m.tiedtke         e.c.m.w.f.     12/89
 !          purpose.
 !          --------
@@ -3300,6 +3766,7 @@
                  
 !--- input arguments:
       integer,intent(in):: klon
+      integer,intent(in):: jst,jen   ! column range (gpu-port-mmm-ntiedtke)
       logical,intent(in),dimension(klon):: ldflag
       integer,intent(in):: kcall,kk,klev
 
@@ -3313,6 +3780,7 @@
       integer:: isum
 
       real(kind=kind_phys)::zqmax,zqsat,zcor,zqp,zcond,zcond1,zl,zi,zf
+      real(kind=kind_phys)::zt,zq   ! one load/store per element (nvfortran device dropped-store bug)
 
 !----------------------------------------------------------------------
 !     1.           define constants
@@ -3323,78 +3791,90 @@
 !                  -----------------------------------------------------
 
       if ( kcall == 1 ) then
-      do jl = 1,klon
+      do jl = jst,jen
         if ( ldflag(jl) ) then
+          zt = pt(jl,kk)
+          zq = pq(jl,kk)
           zqp = 1./psp(jl)
-          zl = 1./(pt(jl,kk)-c4les)
-          zi = 1./(pt(jl,kk)-c4ies)
-          zqsat = c2es*(foealfa(pt(jl,kk))*exp(c3les*(pt(jl,kk)-tmelt)*zl) + &
-                (1.-foealfa(pt(jl,kk)))*exp(c3ies*(pt(jl,kk)-tmelt)*zi))
+          zl = 1./(zt-c4les)
+          zi = 1./(zt-c4ies)
+          zqsat = c2es*(foealfa(zt)*exp(c3les*(zt-tmelt)*zl) + &
+                (1.-foealfa(zt))*exp(c3ies*(zt-tmelt)*zi))
           zqsat = zqsat*zqp
           zqsat = min(0.5_kind_phys,zqsat)
           zcor = 1. - vtmpc1*zqsat
-          zf = foealfa(pt(jl,kk))*r5alvcp*zl**2 + &
-               (1.-foealfa(pt(jl,kk)))*r5alscp*zi**2
-          zcond = (pq(jl,kk)*zcor**2-zqsat*zcor)/(zcor**2+zqsat*zf)
+          zf = foealfa(zt)*r5alvcp*zl**2 + &
+               (1.-foealfa(zt))*r5alscp*zi**2
+          zcond = (zq*zcor**2-zqsat*zcor)/(zcor**2+zqsat*zf)
           if ( zcond > 0. ) then
-            pt(jl,kk) = pt(jl,kk) + foeldcpm(pt(jl,kk))*zcond
-            pq(jl,kk) = pq(jl,kk) - zcond
-            zl = 1./(pt(jl,kk)-c4les)
-            zi = 1./(pt(jl,kk)-c4ies)
-            zqsat = c2es*(foealfa(pt(jl,kk)) * &
-              exp(c3les*(pt(jl,kk)-tmelt)*zl)+(1.-foealfa(pt(jl,kk))) * &
-              exp(c3ies*(pt(jl,kk)-tmelt)*zi))
+            zt = zt + foeldcpm(zt)*zcond
+            zq = zq - zcond
+            zl = 1./(zt-c4les)
+            zi = 1./(zt-c4ies)
+            zqsat = c2es*(foealfa(zt) * &
+              exp(c3les*(zt-tmelt)*zl)+(1.-foealfa(zt)) * &
+              exp(c3ies*(zt-tmelt)*zi))
             zqsat = zqsat*zqp
             zqsat = min(0.5_kind_phys,zqsat)
             zcor = 1. - vtmpc1*zqsat
-            zf = foealfa(pt(jl,kk))*r5alvcp*zl**2 + &
-                 (1.-foealfa(pt(jl,kk)))*r5alscp*zi**2
-            zcond1 = (pq(jl,kk)*zcor**2-zqsat*zcor)/(zcor**2+zqsat*zf)
+            zf = foealfa(zt)*r5alvcp*zl**2 + &
+                 (1.-foealfa(zt))*r5alscp*zi**2
+            zcond1 = (zq*zcor**2-zqsat*zcor)/(zcor**2+zqsat*zf)
             if ( abs(zcond) < 1.e-20 ) zcond1 = 0.
-            pt(jl,kk) = pt(jl,kk) + foeldcpm(pt(jl,kk))*zcond1
-            pq(jl,kk) = pq(jl,kk) - zcond1
+            zt = zt + foeldcpm(zt)*zcond1
+            zq = zq - zcond1
           end if
+          pt(jl,kk) = zt
+          pq(jl,kk) = zq
         end if
       end do
       elseif ( kcall == 2 ) then
-      do jl = 1,klon
+      do jl = jst,jen
         if ( ldflag(jl) ) then
+          zt = pt(jl,kk)
+          zq = pq(jl,kk)
           zqp = 1./psp(jl)
-          zqsat = foeewm(pt(jl,kk))*zqp
+          zqsat = foeewm(zt)*zqp
           zqsat = min(0.5_kind_phys,zqsat)
           zcor = 1./(1.-vtmpc1*zqsat)
           zqsat = zqsat*zcor
-          zcond = (pq(jl,kk)-zqsat)/(1.+zqsat*zcor*foedem(pt(jl,kk)))
+          zcond = (zq-zqsat)/(1.+zqsat*zcor*foedem(zt))
           zcond = min(zcond,0.)
-          pt(jl,kk) = pt(jl,kk) + foeldcpm(pt(jl,kk))*zcond
-          pq(jl,kk) = pq(jl,kk) - zcond
-          zqsat = foeewm(pt(jl,kk))*zqp
+          zt = zt + foeldcpm(zt)*zcond
+          zq = zq - zcond
+          zqsat = foeewm(zt)*zqp
           zqsat = min(0.5_kind_phys,zqsat)
           zcor = 1./(1.-vtmpc1*zqsat)
           zqsat = zqsat*zcor
-          zcond1 = (pq(jl,kk)-zqsat)/(1.+zqsat*zcor*foedem(pt(jl,kk)))
+          zcond1 = (zq-zqsat)/(1.+zqsat*zcor*foedem(zt))
           if ( abs(zcond) < 1.e-20 ) zcond1 = min(zcond1,0.)
-          pt(jl,kk) = pt(jl,kk) + foeldcpm(pt(jl,kk))*zcond1
-          pq(jl,kk) = pq(jl,kk) - zcond1
+          zt = zt + foeldcpm(zt)*zcond1
+          zq = zq - zcond1
+          pt(jl,kk) = zt
+          pq(jl,kk) = zq
         end if
       end do
       else if ( kcall == 0 ) then
-      do jl = 1,klon
+      do jl = jst,jen
+        zt = pt(jl,kk)
+        zq = pq(jl,kk)
         zqp = 1./psp(jl)
-        zqsat = foeewm(pt(jl,kk))*zqp
+        zqsat = foeewm(zt)*zqp
         zqsat = min(0.5_kind_phys,zqsat)
         zcor = 1./(1.-vtmpc1*zqsat)
         zqsat = zqsat*zcor
-        zcond1 = (pq(jl,kk)-zqsat)/(1.+zqsat*zcor*foedem(pt(jl,kk)))
-        pt(jl,kk) = pt(jl,kk) + foeldcpm(pt(jl,kk))*zcond1
-        pq(jl,kk) = pq(jl,kk) - zcond1
-        zqsat = foeewm(pt(jl,kk))*zqp
+        zcond1 = (zq-zqsat)/(1.+zqsat*zcor*foedem(zt))
+        zt = zt + foeldcpm(zt)*zcond1
+        zq = zq - zcond1
+        zqsat = foeewm(zt)*zqp
         zqsat = min(0.5_kind_phys,zqsat)
         zcor = 1./(1.-vtmpc1*zqsat)
         zqsat = zqsat*zcor
-        zcond1 = (pq(jl,kk)-zqsat)/(1.+zqsat*zcor*foedem(pt(jl,kk)))
-        pt(jl,kk) = pt(jl,kk) + foeldcpm(pt(jl,kk))*zcond1
-        pq(jl,kk) = pq(jl,kk) - zcond1
+        zcond1 = (zq-zqsat)/(1.+zqsat*zcor*foedem(zt))
+        zt = zt + foeldcpm(zt)*zcond1
+        zq = zq - zcond1
+        pt(jl,kk) = zt
+        pq(jl,kk) = zq
       end do
       end if
 
@@ -3404,12 +3884,13 @@
 !  level 4 subroutines
 !--------------------------------------------------------
       subroutine cubasmcn &
-     &    (klon,     klev,     klevm1,  kk,     pten,          &
+     &    (klon, jst, jen,     klev,     klevm1,  kk,     pten,          &
      &     pqen,     pqsen,    puen,    pven,   pverv,         &
      &     pgeo,     pgeoh,    ldcum,   ktype,  klab,  plrain, &
      &     pmfu,     pmfub,    kcbot,   ptu,                   &
      &     pqu,      plu,      puu,     pvu,    pmfus,         &
      &     pmfuq,    pmful,    pdmfup)
+      !$acc routine seq
       implicit none
 !      m.tiedtke         e.c.m.w.f.     12/89
 !      c.zhang           iprc           05/2012
@@ -3432,6 +3913,7 @@
 
 !--- input arguments:
       integer,intent(in):: klon
+      integer,intent(in):: jst,jen   ! column range (gpu-port-mmm-ntiedtke)
       logical,intent(in),dimension(klon):: ldcum
       integer,intent(in):: kk,klev,klevm1
 
@@ -3457,7 +3939,7 @@
 !--------------------------------------------------------
 !*    1.      calculate entrainment and detrainment rates
 ! -------------------------------------------------------
-         do jl=1,klon
+         do jl=jst,jen
           if(.not.ldcum(jl) .and. klab(jl,kk+1).eq.0) then
             if(lmfmid .and. pqen(jl,kk) .gt. 0.80*pqsen(jl,kk).and. &
               pgeo(jl,kk)*zrg .gt. 5.0e2  .and.  &
@@ -3486,13 +3968,15 @@
 !---------------------------------------------------------
 !  level 4 subroutines
 !---------------------------------------------------------
-      subroutine cuentrn(klon,klev,kk,kcbot,ldcum,ldwork, &
+      subroutine cuentrn(klon, jst, jen,klev,kk,kcbot,ldcum,ldwork, &
                     pgeoh,pmfu,pdmfen,pdmfde)
+      !$acc routine seq
        implicit none
 
 !--- input arguments:
        logical,intent(in):: ldwork
        integer,intent(in):: klon
+       integer,intent(in):: jst,jen   ! column range (gpu-port-mmm-ntiedtke)
        logical,intent(in),dimension(klon):: ldcum
 
        integer,intent(in):: klev,kk
@@ -3509,27 +3993,26 @@
        logical:: llo1
        integer:: jl
        real(kind=kind_phys):: zdz ,zmf
-       real(kind=kind_phys),dimension(klon):: zentr
 
     !
     !* 1. CALCULATE ENTRAINMENT AND DETRAINMENT RATES
     ! -------------------------------------------
     if ( ldwork ) then
-      do jl = 1,klon
+      do jl = jst,jen
         pdmfen(jl) = 0.
         pdmfde(jl) = 0.
-        zentr(jl) = 0.
+        ws_ent_zentr(jl) = 0.
       end do
       !
       !*  1.1 SPECIFY ENTRAINMENT RATES
       !   -------------------------
-      do jl = 1, klon
+      do jl = jst, jen
         if ( ldcum(jl) ) then
           zdz = (pgeoh(jl,kk)-pgeoh(jl,kk+1))*zrg
           zmf = pmfu(jl,kk+1)*zdz
           llo1 = kk < kcbot(jl)
           if ( llo1 ) then
-            pdmfen(jl) = zentr(jl)*zmf
+            pdmfen(jl) = ws_ent_zentr(jl)*zmf
             pdmfde(jl) = 0.75e-4*zmf
           end if
         end if
@@ -3540,6 +4023,7 @@
 ! external functions
 !------------------------------------------------------
       real(kind=kind_phys) function foealfa(tt)
+      !$acc routine seq
 !     foealfa is calculated to distinguish the three cases:
 !
 !                       foealfa=1            water phase
@@ -3557,6 +4041,7 @@
       end function foealfa
 
       real(kind=kind_phys) function foelhm(tt)
+      !$acc routine seq
         implicit none
         real(kind=kind_phys),intent(in):: tt
         foelhm = foealfa(tt)*alv + (1.-foealfa(tt))*als
@@ -3564,6 +4049,7 @@
       end function foelhm
 
       real(kind=kind_phys) function foeewm(tt)
+      !$acc routine seq
         implicit none
         real(kind=kind_phys),intent(in):: tt
         foeewm  = c2es * &
@@ -3573,6 +4059,7 @@
       end function foeewm
 
       real(kind=kind_phys) function foedem(tt)
+      !$acc routine seq
         implicit none
         real(kind=kind_phys),intent(in):: tt
         foedem  = foealfa(tt)*r5alvcp*(1./(tt-c4les)**2)+ &
@@ -3581,6 +4068,7 @@
       end function foedem
 
       real(kind=kind_phys) function foeldcpm(tt)
+      !$acc routine seq
         implicit none
         real(kind=kind_phys),intent(in):: tt
         foeldcpm = foealfa(tt)*ralvdcp+ &
