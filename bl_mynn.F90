@@ -427,9 +427,19 @@
 
  call bl_mynn_ws_ensure(kts,kte,kme,nchem,ndvel,ite-its+1)
 
- ! one column per gang (vector length 32: the column's independent k loops may use the
- ! lanes, the rest runs on one lane); the column routines are acc routine seq, their work
- ! arrays the workspace slice jcol (bl_mynn_workspace), the arguments present (bl_mynn_compat)
+ ! The column computation runs in four stages, each a loop over the columns:
+ !   1. column state: input copies, initialization, PBL height, surface fluxes, subgrid clouds
+ !   2. mass flux: EDMF updrafts (dmp_mf) and downdrafts (ddmf_jpl)
+ !   3. eddy diffusion: mixing length, diffusivities (mym_turbulence), TKE (mym_predict)
+ !   4. tendencies: implicit solves (mynn_tendencies), chemistry mixing, outputs
+ ! Column arrays live in the workspace slice jcol (bl_mynn_workspace) and column scalars
+ ! a later stage needs in the ws_col_* arrays, so the stages share nothing else.
+ ! GPU: one column per gang (vector length 32: the column's independent k loops may use the
+ ! lanes, the rest runs on one lane); the column routines are acc routine seq, the
+ ! arguments present (bl_mynn_compat). Separate kernels keep each stage's registers and
+ ! call arguments out of the others' stack frames.
+
+!=== stage 1: column state ========================================================================
  !$acc parallel loop gang vector_length(32) default(present) private(bfxpbl,ch1,cloudflg,cpm,delt2,dthvx,dx1, &
  !$acc   emis_ant_no1,ent_eff,exnerg,flq,flqc,flqv,flt,fltv,frp1,hfx1,ic,initialize_qke,k,kk, &
  !$acc   kminrad,kpbl1,ktop_plume1,maxkhtopdown,maxmf1,maxwidth1,minrad,nsub,pblh1,phh,phi_m,pmz, &
@@ -461,12 +471,6 @@
        rqnbcablten(i,k) = 0._kind_phys
        rqozblten(i,k)   = 0._kind_phys
     enddo
-
-!--- initialization of 2D output variables:
-    ktop_plume(i) = 0
-    maxwidth(i)   = 0._kind_phys
-    maxmf(i)      = 0._kind_phys
-    ztop_plume(i) = 0._kind_phys
 
 !--- initialization of 1D input variables using 2D input variables:
     dx1    = dx(i)
@@ -547,10 +551,6 @@
     enddo
 
 !--- initialization of 1D local variables:
-    ktop_plume1  = 0
-    maxwidth1    = 0._kind_phys
-    maxmf1       = 0._kind_phys
-    ztop_plume1  = 0._kind_phys
     maxkhtopdown = 0._kind_phys
 
     do k = kts,kte
@@ -881,6 +881,49 @@
     endif
 
 
+ !--- column scalars of stage 1 the later stages use:
+    ws_col_rmol1(jcol)     = rmol1
+    ws_col_kpbl1(jcol)     = kpbl1
+    ws_col_pblh1(jcol)     = pblh1
+    ws_col_psig_bl(jcol)   = psig_bl
+    ws_col_psig_shcu(jcol) = psig_shcu
+    ws_col_flt(jcol)       = flt
+    ws_col_fltv(jcol)      = fltv
+    ws_col_flq(jcol)       = flq
+    ws_col_flqv(jcol)      = flqv
+    ws_col_flqc(jcol)      = flqc
+    ws_col_th_sfc(jcol)    = th_sfc
+    ws_col_pmz(jcol)       = pmz
+    ws_col_phh(jcol)       = phh
+    ws_col_phi_m(jcol)     = phi_m
+    ws_col_zet(jcol)       = zet
+    ws_col_emis_ant_no1(jcol) = emis_ant_no1
+    ws_col_frp1(jcol)      = frp1
+
+ enddo
+
+!=== stage 2: mass flux ===========================================================================
+ !$acc parallel loop gang vector_length(32) default(present) private(dx1,flq,flqv,flt,fltv,kpbl1, &
+ !$acc   ktop_plume1,maxmf1,maxwidth1,pblh1,psig_shcu,th_sfc,ust1,xland1,ztop_plume1)
+ do i = its,ite
+    jcol = i - its + 1
+    dx1       = dx(i)
+    xland1    = xland(i)
+    ust1      = ust(i)
+    kpbl1     = ws_col_kpbl1(jcol)
+    pblh1     = ws_col_pblh1(jcol)
+    psig_shcu = ws_col_psig_shcu(jcol)
+    flt       = ws_col_flt(jcol)
+    fltv      = ws_col_fltv(jcol)
+    flq       = ws_col_flq(jcol)
+    flqv      = ws_col_flqv(jcol)
+    th_sfc    = ws_col_th_sfc(jcol)
+
+    ktop_plume1 = 0
+    maxwidth1   = 0._kind_phys
+    maxmf1      = 0._kind_phys
+    ztop_plume1 = 0._kind_phys
+
     !--- calls subroutine dmp_mf():
     if(bl_mynn_edmf) then
        call dmp_mf_init_plumes(kts,kte,jcol)
@@ -946,6 +989,32 @@
     endif
 
 
+    !--- plume outputs:
+    ktop_plume(i) = ktop_plume1
+    maxwidth(i)   = maxwidth1
+    maxmf(i)      = maxmf1
+    ztop_plume(i) = ztop_plume1
+
+ enddo
+
+!=== stage 3: eddy diffusion ======================================================================
+ !$acc parallel loop gang vector_length(32) default(present) private(delt2,dx1,flq,flt,fltv,pblh1, &
+ !$acc   k,phh,pmz,psig_bl,psig_shcu,rmol1,ust1,xland1)
+ do i = its,ite
+    jcol = i - its + 1
+    dx1       = dx(i)
+    xland1    = xland(i)
+    ust1      = ust(i)
+    rmol1     = ws_col_rmol1(jcol)
+    pblh1     = ws_col_pblh1(jcol)
+    psig_bl   = ws_col_psig_bl(jcol)
+    psig_shcu = ws_col_psig_shcu(jcol)
+    flt       = ws_col_flt(jcol)
+    fltv      = ws_col_fltv(jcol)
+    flq       = ws_col_flq(jcol)
+    pmz       = ws_col_pmz(jcol)
+    phh       = ws_col_phh(jcol)
+
     !--- capability to substep the eddy-diffusivity portion:
     !do nsub = 1,2
     delt2 = delt !*0.5    !only works if topdown=0
@@ -999,6 +1068,29 @@
        enddo
     endif       
 
+
+ enddo
+
+!=== stage 4: tendencies ==========================================================================
+ !$acc parallel loop gang vector_length(32) default(present) private(emis_ant_no1,flq,flqc,flqv, &
+ !$acc   flt,frp1,ic,k,kpbl1,pblh1,phi_m,ps1,uoce1,ust1,voce1,wspd1,zet)
+ do i = its,ite
+    jcol = i - its + 1
+    ps1    = ps(i)
+    ust1   = ust(i)
+    wspd1  = wspd(i)
+    uoce1  = uoce(i)
+    voce1  = voce(i)
+    kpbl1  = ws_col_kpbl1(jcol)
+    pblh1  = ws_col_pblh1(jcol)
+    flt    = ws_col_flt(jcol)
+    flq    = ws_col_flq(jcol)
+    flqv   = ws_col_flqv(jcol)
+    flqc   = ws_col_flqc(jcol)
+    phi_m  = ws_col_phi_m(jcol)
+    zet    = ws_col_zet(jcol)
+    emis_ant_no1 = ws_col_emis_ant_no1(jcol)
+    frp1   = ws_col_frp1(jcol)
 
     !--- call to subroutine mynn_tendencies:
     call mynn_tendencies(kts,kte, &
@@ -1143,7 +1235,6 @@
 
     !inout arrays:
     kpbl(i)       = kpbl1
-    ktop_plume(i) = ktop_plume1
 
     pblh(i)  = pblh1
 
@@ -1242,10 +1333,6 @@
     endif
 
     !output arrays:
-    maxwidth(i)   = maxwidth1
-    maxmf(i)      = maxmf1
-    ztop_plume(i) = ztop_plume1
-
     do k = kts,kte
        exch_h(i,k) = ws_run_exch_h1(k, jcol)
        exch_m(i,k) = ws_run_exch_m1(k, jcol)

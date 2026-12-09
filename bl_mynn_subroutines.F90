@@ -128,6 +128,11 @@
  public:: ws_run_edmf_thl_dd1,ws_run_edmf_ent_dd1,ws_run_edmf_qc_dd1,ws_run_exch_h1,ws_run_exch_m1,ws_run_dqke1
  public:: ws_run_qwt1,ws_run_qshear1,ws_run_qbuoy1,ws_run_qdiss1,ws_run_vd1,ws_run_chem1
  public:: ws_run_s_awchem1
+ !--- column scalars of bl_mynn_run's stage 1 used by its later stages, (column):
+ public:: ws_col_kpbl1,ws_col_rmol1,ws_col_pblh1,ws_col_psig_bl,ws_col_psig_shcu
+ public:: ws_col_flt,ws_col_fltv,ws_col_flq,ws_col_flqv
+ public:: ws_col_flqc,ws_col_th_sfc,ws_col_pmz,ws_col_phh,ws_col_phi_m
+ public:: ws_col_zet,ws_col_emis_ant_no1,ws_col_frp1
  real(kind=kind_phys),allocatable,dimension(:,:):: ws_mf_edmf_th
  real(kind=kind_phys),allocatable,dimension(:,:):: ws_mf_s_aw2
  real(kind=kind_phys),allocatable,dimension(:,:,:):: ws_mf_upw
@@ -413,7 +418,28 @@
  !$acc declare create(ws_run_edmf_a_dd1,ws_run_edmf_w_dd1,ws_run_edmf_qt_dd1,ws_run_edmf_thl_dd1,ws_run_edmf_ent_dd1)
  !$acc declare create(ws_run_edmf_qc_dd1,ws_run_exch_h1,ws_run_exch_m1,ws_run_dqke1,ws_run_qwt1)
  !$acc declare create(ws_run_qshear1,ws_run_qbuoy1,ws_run_qdiss1,ws_run_vd1,ws_run_chem1)
+ integer,allocatable,dimension(:):: ws_col_kpbl1
+ real(kind=kind_phys),allocatable,dimension(:):: ws_col_rmol1
+ real(kind=kind_phys),allocatable,dimension(:):: ws_col_pblh1
+ real(kind=kind_phys),allocatable,dimension(:):: ws_col_psig_bl
+ real(kind=kind_phys),allocatable,dimension(:):: ws_col_psig_shcu
+ real(kind=kind_phys),allocatable,dimension(:):: ws_col_flt
+ real(kind=kind_phys),allocatable,dimension(:):: ws_col_fltv
+ real(kind=kind_phys),allocatable,dimension(:):: ws_col_flq
+ real(kind=kind_phys),allocatable,dimension(:):: ws_col_flqv
+ real(kind=kind_phys),allocatable,dimension(:):: ws_col_flqc
+ real(kind=kind_phys),allocatable,dimension(:):: ws_col_th_sfc
+ real(kind=kind_phys),allocatable,dimension(:):: ws_col_pmz
+ real(kind=kind_phys),allocatable,dimension(:):: ws_col_phh
+ real(kind=kind_phys),allocatable,dimension(:):: ws_col_phi_m
+ real(kind=kind_phys),allocatable,dimension(:):: ws_col_zet
+ real(kind=kind_phys),allocatable,dimension(:):: ws_col_emis_ant_no1
+ real(kind=kind_phys),allocatable,dimension(:):: ws_col_frp1
  !$acc declare create(ws_run_s_awchem1)
+ !$acc declare create(ws_col_kpbl1,ws_col_rmol1,ws_col_pblh1,ws_col_psig_bl,ws_col_psig_shcu)
+ !$acc declare create(ws_col_flt,ws_col_fltv,ws_col_flq,ws_col_flqv)
+ !$acc declare create(ws_col_flqc,ws_col_th_sfc,ws_col_pmz,ws_col_phh,ws_col_phi_m)
+ !$acc declare create(ws_col_zet,ws_col_emis_ant_no1,ws_col_frp1)
 
  contains
 
@@ -464,6 +490,10 @@
     deallocate(ws_run_edmf_qt_dd1,ws_run_edmf_thl_dd1,ws_run_edmf_ent_dd1,ws_run_edmf_qc_dd1,ws_run_exch_h1,ws_run_exch_m1)
     deallocate(ws_run_dqke1,ws_run_qwt1,ws_run_qshear1,ws_run_qbuoy1,ws_run_qdiss1,ws_run_vd1)
     deallocate(ws_run_chem1,ws_run_s_awchem1)
+    deallocate(ws_col_kpbl1,ws_col_rmol1,ws_col_pblh1,ws_col_psig_bl,ws_col_psig_shcu)
+    deallocate(ws_col_flt,ws_col_fltv,ws_col_flq,ws_col_flqv)
+    deallocate(ws_col_flqc,ws_col_th_sfc,ws_col_pmz,ws_col_phh,ws_col_phi_m)
+    deallocate(ws_col_zet,ws_col_emis_ant_no1,ws_col_frp1)
  endif
  allocate(ws_mf_edmf_th(kts:kte,ncol))
  allocate(ws_mf_s_aw2(kts:kte+1,ncol))
@@ -702,6 +732,23 @@
  allocate(ws_run_vd1(1:ndvel,ncol))
  allocate(ws_run_chem1(kts:kte,1:nchem,ncol))
  allocate(ws_run_s_awchem1(kts:kte+1,1:nchem,ncol))
+ allocate(ws_col_kpbl1(ncol))
+ allocate(ws_col_rmol1(ncol))
+ allocate(ws_col_pblh1(ncol))
+ allocate(ws_col_psig_bl(ncol))
+ allocate(ws_col_psig_shcu(ncol))
+ allocate(ws_col_flt(ncol))
+ allocate(ws_col_fltv(ncol))
+ allocate(ws_col_flq(ncol))
+ allocate(ws_col_flqv(ncol))
+ allocate(ws_col_flqc(ncol))
+ allocate(ws_col_th_sfc(ncol))
+ allocate(ws_col_pmz(ncol))
+ allocate(ws_col_phh(ncol))
+ allocate(ws_col_phi_m(ncol))
+ allocate(ws_col_zet(ncol))
+ allocate(ws_col_emis_ant_no1(ncol))
+ allocate(ws_col_frp1(ncol))
  end subroutine bl_mynn_ws_ensure
 
  end module bl_mynn_workspace
