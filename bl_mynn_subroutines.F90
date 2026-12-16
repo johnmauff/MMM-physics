@@ -1306,7 +1306,9 @@ CONTAINS
           IF ( qke(k) .LE. 0.0 ) THEN
              b2l = 0.0
           ELSE
-             b2l = b2*( b1l/b1 ) / SQRT( qke(k) )
+             ! one division, as nvfortran's host -O rewrites b2*(b1l/b1)/sqrt
+             ! (b1, b2 parameters): CPU and GPU then agree bit for bit
+             b2l = ( b2*b1l ) / ( b1*SQRT( qke(k) ) )
           END IF
 
           tsq(k) = b2l*( ws_ini_pdt(k+1, jcol)+ws_ini_pdt(k, jcol) )
